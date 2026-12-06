@@ -94,6 +94,26 @@ melonbuild node-ast FILEKEY 12:34 --output ./design/ast.json
 
 不传 `--output` 时，JSON 正文写入标准输出，进度和提示写入标准错误，便于脚本调用。
 
+### 实验性语义增强
+
+```sh
+melonbuild node-ast FILEKEY 12:34 --semantic-enhancement -o semantic.ast.json
+```
+
+默认关闭。仅用于 exact AST，`node-ast` 默认就是 exact，无需再传 `--reuse`。启用后，服务端获取带节点 ID 和复用元数据的 exact AST，精简后发给 OpenRouter 决策模型，整个增强只使用 AST 数据，不发送截图。结果写在 AST 顶层的 `semantics`（`version: 2`），输出保留完整的 exact AST。
+
+`semantics.annotations` 把 Figma 节点 ID 映射到 UI 组件，例如 `"12:34": "table"`。模板内的节点只判断一次，ID 指向模板里的节点，结果对这个模板的所有实例生效；模板根节点的标注会同时写到每个实例的 ID 上。
+
+所有启用的组件类型都可参加复核。第一轮分数处于门槛附近、两个判断接近，或同类节点嵌套时会触发复核。下拉选择框、选项卡和标签更易误判，满足候选条件就复核。候选条件为第一轮概率达到 60%，或者概率达到 40% 且与另一类别相差不超过 15 个百分点。选项卡复核也能带上包含内容区的直接父级。模型可以选择「都不符合」，也可以确认一个完整组件，复核确认组件的概率至少 80% 才写入 `annotations`。所选节点还须占这部分概率的至少 70%。同题有首轮超过 95% 的候选时，直接采纳模型选中的层。第二轮同时复核嵌套关系，达到 80% 后，合理的同类嵌套保留两个组件；重复包装只在内层已通过普通组件复核时移除外层。并排组件各自判断。
+
+每个候选的复核上下文包含直接父级和从候选自身向下最多五层的子节点。
+
+`semantics.reviews` 记录每道复核题的候选、模型选择 `choice` 和确认结果 `selected`，`semantics.layerSelections` 记录已确认的选层，`semantics.nestingReviews` 记录同类组件之间的嵌套关系。`semantics.reviewDurationMs` 是复核阶段的并发耗时，`semantics.requests` 包含每个请求的题数、token 和耗时。`semantics.topPredictions` 列出第一轮概率最高的最多 10 种组件类型，每种类型只保留最高分的首选节点。
+
+设计较小时只发一次请求。较大的设计按画板或子树拆成多个请求同时发出，每个请求保留相关子树的完整层级。单个节点的完整子树仍超过模型上限时，返回 `SEMANTIC_CONTEXT_TOO_LARGE`，请改选较小的节点。有节点未被判断时，`truncated` 为 `true`，`unevaluatedIds` 列出这些节点。
+
+`semantics.requests` 记录每个模型请求的类型（`nodes` 逐节点判断，`overview` 拆分后的上层节点带完整子树单独判断，`review` 复核和选层）、题数、估算 token（`estimatedTokens`）、实际输入 token（`inputTokens`）和耗时（`durationMs`）。`modelDurationMs` 是等待模型的总时长，同时发出的请求只计最慢的一个。时间以毫秒计，包含网络往返。
+
 ## 下载图片到本地
 
 添加 `--image-dir`，指定图片保存目录：
@@ -256,8 +276,8 @@ melonbuild whoami --json
 需要 pnpm：
 
 ```sh
-git clone https://github.com/1977474741/melonbuild-cli.git
-cd melonbuild-cli
+git clone https://github.com/melonbuild/cli.git
+cd cli
 corepack pnpm install --frozen-lockfile
 corepack pnpm run build
 corepack pnpm test
@@ -267,7 +287,7 @@ corepack pnpm test
 
 ## 发布 npm 包
 
-包维护者在 npm 的 `@melonbuild/cli` 设置中添加 [Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)，选择 GitHub Actions，填写账号 `1977474741`、仓库 `melonbuild-cli`、工作流 `ci.yml`，环境留空。开启 `npm publish` 权限并用 2FA 保存设置。CI 使用 GitHub 的短期 OIDC 凭据。
+包维护者在 npm 的 `@melonbuild/cli` 设置中添加 [Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)，选择 GitHub Actions，填写账号 `melonbuild`、仓库 `cli`、工作流 `ci.yml`，环境留空。开启 `npm publish` 权限并用 2FA 保存设置。CI 使用 GitHub 的短期 OIDC 凭据。
 
 将版本号提交到 `main` 后，推送与 `package.json` 匹配的版本标签，例如 `git tag v0.1.6 && git push origin v0.1.6`。兼容性测试全部通过后，CI 自动发布。
 
