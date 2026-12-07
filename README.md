@@ -12,7 +12,7 @@
 
 ## 安装
 
-需要 Node.js **22.15.0 或更高版本**。
+需要 Node.js **20.3.0 或更高版本**。
 
 ```sh
 npm i -g @melonbuild/cli
@@ -263,7 +263,7 @@ corepack pnpm run build
 corepack pnpm test
 ```
 
-测试使用模拟接口和临时文件，无需 Figma 账号。CI 覆盖 Windows / macOS / Linux 和 Node.js 22.15 / 24；包含带中文、空格的路径和本地图片下载。Windows 上的 Unix 权限测试会跳过；文件符号链接测试需要系统允许创建符号链接，目录 junction 检查会单独执行。
+测试使用模拟接口和临时文件，无需 Figma 账号。CI 覆盖 Windows / macOS / Linux 和 Node.js 20.3 / 22 / 24；包含带中文、空格的路径和本地图片下载。Windows 上的 Unix 权限测试会跳过；文件符号链接测试需要系统允许创建符号链接，目录 junction 检查会单独执行。
 
 ## 发布 npm 包
 
