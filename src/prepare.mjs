@@ -30,6 +30,18 @@ function cacheRoot() {
   return join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'melonbuild');
 }
 
+async function resolvePrepareBase(dir) {
+  if (dir !== undefined) return resolve(dir);
+  const preferred = resolve(join(cacheRoot(),'prepare',hash(resolve('.')).slice(0,16)));
+  try {
+    await mkdir(preferred,{recursive:true,mode:0o700});
+    return preferred;
+  } catch (error) {
+    if (['EPERM','EACCES','EROFS'].includes(error?.code)) return resolve('.melonbuild');
+    throw error;
+  }
+}
+
 async function readCache(file) {
   try {
     const entry = await lstat(file);
@@ -177,7 +189,7 @@ export async function prepareDesign({
 }) {
   const target = new URL(url);
   const key = [origin,clientMode ?? 'default',target.pathname.split('/')[2],target.searchParams.get('node-id').replace('-',':')];
-  const base = resolve(dir ?? join(cacheRoot(),'prepare',hash(resolve('.')).slice(0,16)));
+  const base = await resolvePrepareBase(dir);
   const workspace = join(base,hash(JSON.stringify(key)).slice(0,20));
   return withLock(workspace,async()=>{
     const sourceFile = join(workspace,'design.remote.json');
@@ -214,10 +226,13 @@ export async function prepareDesign({
     const before = await cachedFiles(previewDir,names);
     const missingFrames = requested.filter(id=>!frameKeys.get(id).some(file=>before.has(file)));
     const missingOverview = needOverview && !before.has('overview.png');
-    const fullCanvas = !!all && !!catalog.layout.frames.length && catalog.single === null;
+    const layoutFrameIds = new Set(catalog.layout.frames.map(frame=>frame.id));
+    const canvasSpan = catalog.layout.box ? Math.max(catalog.layout.box.x1-catalog.layout.box.x0, catalog.layout.box.y1-catalog.layout.box.y0) : Infinity;
+    const useCanvasCrop = catalog.single === null && catalog.layout.roots.length === 1 && !!catalog.layout.box && !!catalog.layout.frames.length
+      && (!!all || (missingFrames.length >= 6 && canvasSpan <= 8000 && missingFrames.every(id=>layoutFrameIds.has(id))));
     const problems = [];
     const makePreview = async () => {
-      if (fullCanvas && (missingFrames.length || missingOverview)) {
+      if (useCanvasCrop && (missingFrames.length || missingOverview)) {
         if (missingFrames.length) return preview(api,ast,[],{...previewOptions,skipOverview:!missingOverview,onlyFrames:new Set(missingFrames)});
         return previewOverview(api,ast,previewOptions);
       }

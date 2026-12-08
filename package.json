@@ -1,6 +1,6 @@
 {
   "name": "@melonbuild/cli",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "MelonBuild CLI：登录 Figma，获取设计稿的结构化 AST、生成静态 HTML，并把图片下载到本地",
   "type": "module",
   "bin": {

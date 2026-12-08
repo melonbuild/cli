@@ -170,10 +170,10 @@ export async function download(url,options) {
     return fetchImage(source,options);
   }
 }
-async function fetchImage(url,{fetchImpl=fetch,signal,maxImageBytes=64*1024*1024}) {
+async function fetchImage(url,{fetchImpl=fetch,signal,maxImageBytes=64*1024*1024,timeoutMs=20000}) {
   let current=assetUrl(url);
   for(let redirects=0;redirects<=5;redirects++) {
-    const response=await fetchImpl(current,{redirect:'manual',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(60000)]):AbortSignal.timeout(60000)});
+    const response=await fetchImpl(current,{redirect:'manual',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]):AbortSignal.timeout(timeoutMs)});
     if([301,302,303,307,308].includes(response.status)) {
       await response.body?.cancel();
       const location=response.headers.get('location');if(!location)throw new CliError('IMAGE_REDIRECT','图片重定向缺少目标地址。');
@@ -234,9 +234,9 @@ async function downloadImages(urls,names,{imageDir,output,manifestPath,fetchImpl
         }
         if(!restored) {
           let result;
-          for(let attempt=0;attempt<3;attempt++) {
+          for(let attempt=0;attempt<2;attempt++) {
             try{result=await download(url,{fetchImpl,signal,maxImageBytes});break;}
-            catch(e){if(signal?.aborted||e instanceof CliError&&!(e.status>=500)||attempt===2)throw e;}
+            catch(e){if(signal?.aborted||e instanceof CliError&&!(e.status>=500)||attempt===1)throw e;}
           }
           if(result.extension==='svg') {
             const text=result.data.toString('utf8'),fixed=repairSvg(text);

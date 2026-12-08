@@ -56,7 +56,7 @@ export async function previewOverview(api,ast,{dir,quiet,fetchImpl,clientMode,si
   const result=await api('/api/cli/v1/previews',{fileKey:ast.fileKey,items:[{id:roots[0],scale}],...(clientMode?{clientMode}:{})});
   const link=result.images?.[roots[0]];
   if(!link)return null;
-  const {data}=await download(link,{fetchImpl,signal});
+  const {data}=await download(link,{fetchImpl,signal,timeoutMs:60000});
   const file=resolve(dir,'overview.png');
   await atomicWrite(file,data,{overwrite:true});
   if(!quiet)console.error('已保存总览图：'+file);
@@ -80,7 +80,7 @@ async function previewCanvas(api,ast,{dir,width,quiet,fetchImpl,clientMode,signa
   if(!link)return {saved,failed:allIds};
   let img;
   try {
-    const {data}=await download(link,{fetchImpl,signal,maxImageBytes:256*1024*1024});
+    const {data}=await download(link,{fetchImpl,signal,maxImageBytes:256*1024*1024,timeoutMs:60000});
     img=decodePng(data);
   }catch(error){
     if(signal?.aborted||error.code==='UNSUPPORTED_IMAGE_HOST')throw error;
