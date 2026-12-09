@@ -149,7 +149,7 @@ export function imageNames(ast) {
 function fileName(name,id,extension) {
   const slug=slugName(name),photo=extension!=='svg';
   const base=photo||/icon|logo/.test(slug)?slug:'icon-'+slug;
-  return base+'-'+id.slice(0,6)+'.'+extension;
+  return base+'-'+id.slice(0,4)+'.'+extension;
 }
 function resourceInfo(data,extension) {
   // Inspect locally without copying the SVG (and its encoded pixels) into the AST or manifest.

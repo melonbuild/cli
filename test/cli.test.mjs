@@ -121,8 +121,8 @@ test('node-html writes a standalone page; --image-dir downloads only image refer
   const output=join(directory,'site','page.html'),images=join(directory,'site','img dir');
   const local=await run(directory,['node-html','Abc123','1:2','--output',output,'--image-dir',images]);
   const html=await readFile(output,'utf8');
-  assert.match(html,/<img src="\.\/img%20dir\/icon-image-[a-f0-9]{8}\.svg">/);
-  assert.match(html,/url\(\.\/img%20dir\/icon-image-[a-f0-9]{8}\.svg\)/);
+  assert.match(html,/<img src="\.\/img%20dir\/icon-image-[a-f0-9]{4}\.svg">/);
+  assert.match(html,/url\(\.\/img%20dir\/icon-image-[a-f0-9]{4}\.svg\)/);
   assert.match(html,/<p>https:\/\/www\.figma\.com\/design\/Abc123<\/p>/);
   assert.match(local.stderr,/Inter/);assert.doesNotMatch(local.stderr,/临时链接/);
   await assert.rejects(run(directory,['node-html','Abc123','1:2','--output',output]),e=>e.code===1);
