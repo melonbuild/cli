@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,writeFile,stat,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {localizeImages,imageLinks,assetUrl} from '../src/assets.mjs';
+import {localizeImages,imageLinks,assetUrl,slugName} from '../src/assets.mjs';
 import {saveCredential,loadCredential,atomicWrite} from '../src/storage.mjs';
 import {createApi} from '../src/api.mjs';
 const url='https://s3-alpha.figma.com/image.svg?Expires=9999999999&Signature=abc';
@@ -16,7 +16,7 @@ test('local downloader finds node, CSS and template links; deduplicates, rewrite
     assert.deepEqual(imageLinks(ast()),[url]);
     const options={imageDir:join(directory,'images'),output:join(directory,'ast.json'),fetchImpl};
     const first=await localizeImages(ast(),options);assert.equal(calls,1);assert.equal(first.failed.length,0);
-    const local=first.ast.nodes[0].src;assert.match(local,/^\.\/images\/icon-image-[a-f0-9]{8}\.svg$/);
+    const local=first.ast.nodes[0].src;assert.match(local,/^\.\/images\/icon-image-[a-f0-9]{6}\.svg$/);
     assert.equal(first.ast.templates.T0.params.p,local);assert.equal(first.ast.nodes[1].args.p,local);
     assert.equal(first.ast.nodes[2].text,url);assert.equal(first.ast.name,url);assert.ok(first.ast.globalStyles.fill_a.backgroundImage.includes(local));
     assert.equal(await readFile(join(directory,local),'utf8'),svg);
@@ -130,10 +130,12 @@ test('files are named after their Figma layers, identical images are stored once
   const result=await localizeImages(document,{imageDir:join(directory,'images'),output:join(directory,'ast.json'),
     fetchImpl:async input=>new Response(bodies[String(input)],{headers:{'content-type':types[String(input)]??'image/svg+xml'}})});
   const [toolbar,close,cover,fixed]=result.ast.nodes[0].children.map(child=>child.src);
-  assert.match(toolbar,/\/icon-toolbar-[a-f0-9]{8}\.svg$/);
+  assert.match(toolbar,/\/icon-toolbar-[a-f0-9]{6}\.svg$/);
   assert.equal(close,toolbar,'内容完全相同的两张图共用一个文件');
-  assert.match(cover,/\/活动封面-[a-f0-9]{8}\.png$/);
-  assert.match(fixed,/\/icon-toolbar-[a-f0-9]{8}\.svg$/);
+  assert.match(cover,/\/活动封面-[a-f0-9]{6}\.png$/);
+  assert.match(fixed,/\/icon-toolbar-[a-f0-9]{6}\.svg$/);
+  assert.equal(slugName('icon-语音'),'icon-语音');
+  assert.equal(slugName('icon-添加'),'icon-添加');
   const repaired=await readFile(join(directory,fixed),'utf8');
   assert.match(repaired,/<\/g><\/svg>$/);
   assert.equal(Object.values(result.assets).find(entry=>entry.url===broken).repairedSvg,true);

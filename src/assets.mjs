@@ -117,8 +117,8 @@ export function slugName(name) {
   const parts=String(name??'').split('/').map(part=>part.trim()).filter(Boolean);
   for(const part of [parts.at(-1),...parts.slice(0,-1).reverse()]) {
     const clean=(part??'').toLowerCase().replace(/\b(frame|group|vector|rectangle|union|subtract|mask|layer)\b/g,' ').replace(/\b\d+\b/g,' ');
+    if(/[\u4e00-\u9fff]/.test(clean)){const cjk=clean.replace(/[^a-z0-9\u4e00-\u9fff]+/g,'-').replace(/^[-\d]+|-+$/g,'');if(cjk)return cjk.slice(0,24);}
     const ascii=clean.replace(/[^a-z0-9]+/g,'-').replace(/^[-\d]+|-+$/g,'');if(ascii.length>=2)return ascii.slice(0,40);
-    const cjk=clean.replace(/[^a-z0-9\u4e00-\u9fff]+/g,'-').replace(/^[-\d]+|-+$/g,'');if(/[\u4e00-\u9fff]/.test(cjk))return cjk.slice(0,24);
   }
   return 'image';
 }
@@ -149,7 +149,7 @@ export function imageNames(ast) {
 function fileName(name,id,extension) {
   const slug=slugName(name),photo=extension!=='svg';
   const base=photo||/icon|logo/.test(slug)?slug:'icon-'+slug;
-  return base+'-'+id.slice(0,8)+'.'+extension;
+  return base+'-'+id.slice(0,6)+'.'+extension;
 }
 function resourceInfo(data,extension) {
   // Inspect locally without copying the SVG (and its encoded pixels) into the AST or manifest.
