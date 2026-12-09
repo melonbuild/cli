@@ -52,7 +52,7 @@ const clamp=s=>Math.max(0.01,Math.min(1,Math.round(s*1000)/1000));
 export async function previewOverview(api,ast,{dir,quiet,fetchImpl,clientMode,signal}={}) {
   const {roots,box}=canvasLayout(ast);
   if(roots.length!==1||!box)return null;
-  const scale=Math.max(0.05,clamp(1600/Math.max(box.x1-box.x0,box.y1-box.y0)));
+  const scale=Math.max(0.05,clamp(2400/Math.max(box.x1-box.x0,box.y1-box.y0)));
   const result=await api('/api/cli/v1/previews',{fileKey:ast.fileKey,items:[{id:roots[0],scale}],...(clientMode?{clientMode}:{})});
   const link=result.images?.[roots[0]];
   if(!link)return null;
