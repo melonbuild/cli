@@ -53,21 +53,59 @@ async function readCache(file) {
   }
 }
 
-async function withLock(dir, run) {
+const lockStaleMs = 15 * 60 * 1000;
+const emptyLockGraceMs = 10 * 1000;
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+async function isStaleLock(file, now = Date.now()) {
+  try {
+    const info = await lstat(file);
+    if (!info.isFile()) return false;
+    const age = now - info.mtimeMs;
+    if (age >= lockStaleMs) return true;
+    const raw = (await readFile(file, 'utf8')).trim();
+    if (!raw) return age >= emptyLockGraceMs;
+    const data = JSON.parse(raw);
+    if (typeof data?.startedAt === 'number' && now - data.startedAt >= lockStaleMs) return true;
+    if (typeof data?.pid === 'number') return !pidAlive(data.pid);
+    return age >= emptyLockGraceMs;
+  } catch {
+    return false;
+  }
+}
+
+export async function withLock(dir, run) {
   await mkdir(dir, {recursive:true, mode:0o700});
   const file = join(dir, 'prepare.lock');
   let lock;
-  try {
-    lock = await open(file, 'wx', 0o600);
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    throw new CliError('PREPARE_BUSY', '这个设计的缓存正在使用。请等前一次准备完成再重试。中断后可改用 --dir 指定新的缓存目录。');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      lock = await open(file, 'wx', 0o600);
+      await lock.writeFile(JSON.stringify({pid:process.pid, startedAt:Date.now()}) + '\n');
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (attempt === 0 && await isStaleLock(file)) {
+        await unlink(file).catch(e => { if (!missing(e)) throw e; });
+        continue;
+      }
+      throw new CliError('PREPARE_BUSY', '这个设计的缓存正在使用。请等前一次准备完成再重试。中断后可改用 --dir 指定新的缓存目录。');
+    }
   }
   try {
     return await run();
   } finally {
     await lock.close();
-    await unlink(file);
+    await unlink(file).catch(e => { if (!missing(e)) throw e; });
   }
 }
 
