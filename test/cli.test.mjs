@@ -110,6 +110,22 @@ test('--image-scale is validated locally and forwarded only when it is not the a
   await assert.rejects(run(directory,['node-ast','Abc123','1:2','--image-scale','5']),e=>e.code===1&&/只接受 1、2、3、4 或 auto/.test(e.stderr));
  }finally{await rm(directory,{recursive:true,force:true});}
 });
+test('semantic enhancement is forwarded only for an explicitly enabled exact AST',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'melonbuild-cli-semantics-'));
+ try {
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  const bodies=join(directory,'bodies.log'),env={CLI_TEST_BODY:bodies};
+  await run(directory,['node-ast','Abc123','1:2'],env);
+  await run(directory,['node-ast','Abc123','1:2','--semantic-enhancement'],env);
+  await assert.rejects(run(directory,['node-ast','Abc123','1:2','--reuse','slots','--semantic-enhancement'],env),e=>e.code===1&&/仅用于 exact AST/.test(e.stderr));
+  await assert.rejects(run(directory,['node-summary','Abc123','1:2','--semantic-enhancement'],env),e=>e.code===1&&/仅用于 exact AST/.test(e.stderr));
+  const [ordinary,enhanced,...other]=(await readFile(bodies,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.equal('semanticEnhancement' in ordinary,false);
+  assert.equal(enhanced.reuse,'exact');
+  assert.equal(enhanced.semanticEnhancement,true);
+  assert.equal(other.length,0);
+ }finally{await rm(directory,{recursive:true,force:true});}
+});
 test('node-html writes a standalone page; --image-dir downloads only image references and rewrites them to local paths',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild html 中文-'));
  try {

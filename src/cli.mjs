@@ -38,6 +38,7 @@ const help=`MelonBuild CLI ${version}
   -q, --quiet                 不逐张打印图片下载进度，只输出汇总
   --image-scale 1|2|3|4|auto  含照片的整组图片按 PNG 渲染的倍率；auto（默认）按屏幕宽度自动选
   --reuse-meta --with-ids --no-styles
+  --semantic-enhancement         实验功能，仅用于 exact AST，调用决策模型标注 UI 组件
   --force-refresh            重新生成；试用期间成功后扣一次
 
 prepare：先取设计总览和帧目录；--frames 只准备选中帧图和素材，--all 准备整稿。
@@ -95,7 +96,7 @@ function validateAst(ast) {
 async function main() {
   const {values:flags,positionals}=parseArgs({allowPositionals:true,options:{
     help:{type:'boolean',short:'h'},version:{type:'boolean',short:'v'},json:{type:'boolean'},output:{type:'string',short:'o'},format:{type:'string'},
-    'image-dir':{type:'string'},'image-source':{type:'string'},reuse:{type:'string'},'reuse-meta':{type:'boolean'},
+    'image-dir':{type:'string'},'image-source':{type:'string'},reuse:{type:'string'},'reuse-meta':{type:'boolean'},'semantic-enhancement':{type:'boolean'},
     'with-ids':{type:'boolean'},'image-scale':{type:'string'},quiet:{type:'boolean',short:'q'},'no-styles':{type:'boolean'},'force-refresh':{type:'boolean'},overwrite:{type:'boolean'},'no-browser':{type:'boolean'},'device-name':{type:'string'},all:{type:'boolean'},dev:{type:'boolean'},dir:{type:'string'},width:{type:'string'},frames:{type:'string'},
   }});
   machine=!!flags.json;
@@ -112,6 +113,7 @@ async function main() {
   if(format!=='json')throw new CliError('INVALID_FORMAT','对外 CLI 固定输出紧凑 JSON。');
   if(command==='node-summary'&&(format!=='json'||imageDir))throw new CliError('INVALID_OPTIONS','摘要输出 JSON，图片请通过 node-ast 获取。');
   if(flags.reuse&&!['none','exact','params','slots','components'].includes(flags.reuse))throw new CliError('INVALID_REUSE','不支持该复用模式。');
+  if(flags['semantic-enhancement']&&(command!=='node-ast'||(flags.reuse??'exact')!=='exact'))throw new CliError('INVALID_OPTIONS','--semantic-enhancement 仅用于 exact AST。');
   if(flags['image-scale']!==undefined&&!['1','2','3','4','auto'].includes(flags['image-scale']))throw new CliError('INVALID_OPTIONS','--image-scale 只接受 1、2、3、4 或 auto。');
   if(flags['image-scale']!==undefined&&command!=='node-ast')throw new CliError('INVALID_OPTIONS','--image-scale 仅用于 node-ast。');
   if(flags['image-source']&&!['remote','local'].includes(flags['image-source']))throw new CliError('INVALID_OPTIONS','--image-source 支持 remote 或 local。');
@@ -213,6 +215,7 @@ async function main() {
   const url=target(positionals);
   const body={url,outputs:[command==='node-ast'?'ast':command==='node-html'?'html':'summary'],format:'json',...(flags.dev?{clientMode:'dev'}:{}),...(flags['force-refresh']?{forceRefresh:true}:{})};
   if(command==='node-ast')Object.assign(body,{reuse:flags.reuse??'exact',includeStyles:!flags['no-styles'],reuseMeta:!!flags['reuse-meta'],withIds:!!flags['with-ids'],...(flags['image-scale']&&flags['image-scale']!=='auto'?{imageScale:Number(flags['image-scale'])}:{})});
+  if(flags['semantic-enhancement'])body.semanticEnhancement=true;
   // Check local destinations before requesting a potentially chargeable generation.
   let source;
   if(command==='node-ast'&&imageDir) {
