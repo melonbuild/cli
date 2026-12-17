@@ -4,6 +4,7 @@ import {resolve,relative,dirname,join,sep} from 'node:path';
 import {atomicWrite} from './storage.mjs';
 import {CliError,readBounded,DEFAULT_ORIGIN,WEBSITE_ORIGIN} from './api.mjs';
 import {svgHint} from './svg-hint.mjs';
+import {optimizeSvg} from './svg-optimize.mjs';
 import {createPngOptimizer} from './png.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 export function assetUrl(value) {
@@ -244,8 +245,9 @@ async function downloadImages(urls,names,{svgHints,imageDir,output,manifestPath,
             catch(e){if(signal?.aborted||e instanceof CliError&&!(e.status>=500)||attempt===1)throw e;}
           }
           if(result.extension==='svg') {
-            const text=result.data.toString('utf8'),fixed=repairSvg(text);
-            if(fixed!==text){result.data=Buffer.from(fixed,'utf8');result.repaired=true;}
+            const text=result.data.toString('utf8'),fixed=repairSvg(text),optimized=optimizeSvg(fixed);
+            if(fixed!==text)result.repaired=true;
+            if(optimized!==text)result.data=Buffer.from(optimized,'utf8');
             if(svgHints)hint=svgHint(result.data);
           }
           // PNG 做无损压缩：格式不变、逐像素一致

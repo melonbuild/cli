@@ -181,3 +181,23 @@ test('guide gets the same SVG hint on download and cache hit without changing AS
   assert.equal(calls,1);
   assert.deepEqual(fresh,cached);
 });
+
+test('downloaded SVGs round float geometry safely on disk and keep cache hit identical',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'mb-svg-round-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const imageDir=join(dir,'assets'),output=join(dir,'design.json');
+  const raw='<svg viewBox="0 0 16.0000 16.0000"><path d="M1.23456 2.9999A5 5 0 0110.555 10.444Z" fill="#000"/></svg>';
+  const expected='<svg viewBox="0 0 16 16"><path d="M1.23 3A5 5 0 0 1 10.56 10.44Z" fill="#000"/></svg>';
+  const doc={nodes:[{tag:'IMAGE-SVG',src:url}],templates:{}};
+  let calls=0;
+  const fetchImpl=async()=>{calls++;return new Response(raw,{headers:{'content-type':'image/svg+xml'}})};
+  const fresh=new Map(),cached=new Map();
+  for(const svgHints of [fresh,cached]){
+    const result=await localizeImages(doc,{imageDir,output,fetchImpl,svgHints});
+    const node=result.ast.nodes[0];
+    assert.equal(await readFile(join(dir,node.src),'utf8'),expected);
+    assert.match(svgHints.get(node.src),/"d":"M1\.23 3A5 5 0 0 1 10\.56 10\.44Z"/);
+  }
+  assert.equal(calls,1);
+  assert.deepEqual(fresh,cached);
+});
