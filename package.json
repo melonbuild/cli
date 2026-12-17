@@ -37,7 +37,8 @@
   },
   "devDependencies": {
     "@jsquash/oxipng": "2.3.0",
-    "esbuild": "0.25.12"
+    "esbuild": "0.25.12",
+    "svgpath": "^2.7.2"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",

@@ -1,9 +1,9 @@
-// Safe, spec-compliant SVG coordinate rounding for downloaded Figma SVG assets.
+// Safe SVG coordinate rounding for downloaded Figma SVG assets using svgpath.
 // Preserves exact path topology (including packed arc flags and sign/dot separators)
 // and skips tiny/normalized coordinate systems (e.g. viewBox 0 0 1 1 or objectBoundingBox).
 
-const ARITY={M:2,L:2,T:2,H:1,V:1,S:4,Q:4,C:6,A:7,Z:0};
-const NUM_AT=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i;
+import svgpath from 'svgpath';
+
 const NUM_FULL=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 const GEOM_ATTRS={
   svg:new Set(['viewBox']),
@@ -27,33 +27,9 @@ export function roundNum(s) {
 
 export function cleanPathD(d) {
   if(typeof d!=='string'||!d.trim())return d;
-  let i=0,out='';
-  const skip=()=>{while(i<d.length&&/[\s,]/.test(d[i]))i++;};
-  while((skip(),i<d.length)) {
-    const cmd=d[i],upper=cmd.toUpperCase(),n=ARITY[upper];
-    if(n===undefined||(out===''&&upper!=='M'))return d;
-    i++;
-    out+=cmd;
-    if(n===0)continue;
-    let count=0;
-    while((skip(),i<d.length&&!(d[i].toUpperCase() in ARITY))) {
-      const vals=[];
-      for(let k=0;k<n;k++) {
-        skip();
-        if(upper==='A'&&(k===3||k===4)) {
-          if(d[i]!=='0'&&d[i]!=='1')return d;
-          vals.push(d[i++]);
-        }else {
-          const m=NUM_AT.exec(d.slice(i));
-          if(!m)return d;
-          vals.push(roundNum(m[0]));
-          i+=m[0].length;
-        }
-      }
-      out+=(count++?' ':'')+vals.join(' ');
-    }
-    if(count===0)return d;
-  }
+  const parsed=svgpath(d);
+  if(parsed.err)return d;
+  const out=parsed.round(2).toString();
   return out||d;
 }
 

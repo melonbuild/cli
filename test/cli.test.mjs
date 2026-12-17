@@ -215,7 +215,7 @@ test('prepare reuses AST, overview, frame previews and assets across separate in
     const detail=await readFile(path,'utf8');
     assert.match(detail,/IMAGE-SVG .*src="[^"]+\.svg".* svg=/);
     assert.deepEqual(JSON.parse(detail.split(' svg=')[1].split('\n')[0]),{
-      viewBox:'0 0 44 86',shape:'path',d:'M43 86H0L43 43L0 0H43Z',fill:'#0066FF'
+      viewBox:'0 0 44 86',shape:'path',d:'M43 86H0L43 43 0 0H43Z',fill:'#0066FF'
     });
     assert.doesNotMatch(detail,/https?:\/\//);
   }

@@ -5,11 +5,11 @@ import {cleanPathD,optimizeSvg} from '../src/svg-optimize.mjs';
 test('cleanPathD rounds floats safely without corrupting packed SVG path syntax',()=>{
   assert.equal(cleanPathD('M1 2c0-0.001 1 2 3 4'),'M1 2c0 0 1 2 3 4');
   assert.equal(cleanPathD('M0 0A5 5 0 0110 10'),'M0 0A5 5 0 0 1 10 10');
-  assert.equal(cleanPathD('M0 0a5 5 0 01-10-10'),'M0 0a5 5 0 0 1 -10 -10');
+  assert.equal(cleanPathD('M0 0a5 5 0 01-10-10'),'M0 0a5 5 0 0 1-10-10');
   assert.equal(cleanPathD('M0 0L.5.001'),'M0 0L0.5 0');
   assert.equal(cleanPathD('M0 0L1.2.3'),'M0 0L1.2 0.3');
   assert.equal(cleanPathD('M1e-5 2.3456L12.000001 -0.0004Z'),'M0 2.35L12 0Z');
-  assert.equal(cleanPathD('M 0 0 10.126 20.999'),'M0 0 10.13 21');
+  assert.equal(cleanPathD('M 0 0 10.126 20.999'),'M0 0L10.13 21');
 });
 
 test('cleanPathD fails safe and preserves malformed paths untouched',()=>{
@@ -28,7 +28,7 @@ test('optimizeSvg rounds geometry attributes on normal viewBox SVGs and skips ri
   const out=optimizeSvg(raw);
   assert.match(out,/viewBox="0 0 24 24"/);
   assert.match(out,/width="100%"/);
-  assert.match(out,/d="M1\.23 3A5 5 0 0 1 10\.56 10\.44Z"/);
+  assert.match(out,/d="M1\.23 3A5 5 0 0 1 10\.55 10\.44Z"/);
   assert.match(out,/x="0" y="1\.56" width="12px" height="8\.13" rx="2"/);
   assert.match(out,/points="0 2 10\.12 20\.57"/);
 

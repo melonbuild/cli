@@ -14,6 +14,9 @@ importers:
       esbuild:
         specifier: 0.25.12
         version: 0.25.12
+      svgpath:
+        specifier: ^2.7.2
+        version: 2.7.2
 
 packages:
 
@@ -181,6 +184,9 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
+  svgpath@2.7.2:
+    resolution: {integrity: sha512-Kco39JH2URPopW2sMRJLfD0aVW0RL+SJezgcomjfQk7OJD+0YJjG63yJ6TUyaX3PcKk92mlAlyuNwO5JN3/Z2g==}
+
   wasm-feature-detect@1.10.1:
     resolution: {integrity: sha512-+wz9+WpMKgQ7H1tm41nJbFwAvwX4DqY0jNY8Blw5Qe6hHg1yhCJ+AqU0R4lgX7p3pyo8irYIl1+mMNoBwSj2Zg==}
 
@@ -296,5 +302,7 @@ snapshots:
       '@esbuild/win32-arm64': 0.25.12
       '@esbuild/win32-ia32': 0.25.12
       '@esbuild/win32-x64': 0.25.12
+
+  svgpath@2.7.2: {}
 
   wasm-feature-detect@1.10.1: {}
