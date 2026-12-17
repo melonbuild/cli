@@ -143,11 +143,18 @@ PNG 下载后会做无损压缩（oxipng）：格式不变、逐像素一致，�
 melonbuild prepare 'https://www.figma.com/design/FILEKEY?node-id=0-1'
 melonbuild prepare 'https://www.figma.com/design/FILEKEY?node-id=0-1' \
   --frames 1:608,1:3380 --image-dir ./public/images
+melonbuild prepare 'https://www.figma.com/design/FILEKEY?node-id=0-1' --all --guide --image-dir ./public/images
 ```
 
 画布链接默认返回低清总览、帧目录、画布文字和连线。单帧链接直接准备该帧。指定 `--frames` 时只批量渲染缺失的选中帧，同时下载范围内的素材。整稿用 `--all`，优先从高清画布图本地裁帧。
 
 标准输出是 JSON。用 `ast` 查询选中范围的结构与样式，用 `sourceAst` 查询整份设计，用 `frames[].preview` 看帧图，`imageMap` 指向节点和本地素材的索引。部分取数失败时，输出保留已完成的资料并列出 `failed`，命令返回非零退出码。
+
+准备整稿、指定帧或单帧时，加 `--guide` 可同时生成开发指南。成功后标准输出仅列出 `guide`、`index`、`ast`、`overview`、`imageDir` 和 `failed`。完整 JSON 保存在 `index`。指南按尺寸、图层名和文案相似性推荐代表帧，列出画布备注、连线、共享模板及素材。分组和差异样例仅供定位，具体交互看原稿与备注。每帧详情和指南放在同一目录，例如 `1:608` 对应 `1-608.txt`。只获取画布目录时仍返回完整目录。
+
+帧详情和共享模板中的 `IMAGE-SVG` 保留 `src`。如果本地 SVG 带有 `viewBox`，只包含一个直接绘制的基础图形，且使用简单填充或描边，CLI 会在节点旁附加 `svg={...}`，包含原始坐标和绘制属性。每处新增内容上限为 160 字节。超过上限、含变换或蒙版等复杂效果时仅保留素材引用。该提示只写入指南，不改变 AST、下载清单或原始素材。
+
+帧详情和共享模板会折叠连续重复的同级节点。`×N` 表示包含首项在内共 N 份相同子树。`+ repeated TEXT values` 中每个数组对应一个后续同级项，按从上到下的顺序替换首项中的字面量文本，保留空字符串和重复值。样式、素材或模板参数不同时分开显示。需要节点 ID 时查询原始 AST。
 
 从同一个项目目录再次运行会复用本地 AST、总览、帧图和已验证的素材。默认缓存放在系统缓存目录，可用 `--dir` 指定。项目需要直接引用素材时，传入项目里的 `--image-dir`；省略时素材也保存在缓存中。设计更新或素材链接过期时用 `--force-refresh`。
 

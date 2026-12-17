@@ -16,7 +16,7 @@ globalThis.fetch=async(input,options)=>{
  if(url.origin==='https://s3-alpha.figma.com'){
   if(options.headers?.authorization)throw new Error('Credential leaked to CDN');
   if(url.pathname.startsWith('/preview-'))return new Response(previewPng(),{headers:{'content-type':'image/png'}});
-  return new Response('<svg/>',{headers:{'content-type':'image/svg+xml'}});
+  return new Response(process.env.CLI_TEST_PREPARE?'<svg viewBox="0 0 44 86"><path fill="#0066FF" d="M43 86H0L43 43L0 0H43Z"/></svg>':'<svg/>',{headers:{'content-type':'image/svg+xml'}});
  }
  if(url.origin!=='https://api.melonbuild.com')throw new Error('Unexpected host');
  if(url.pathname==='/api/cli/auth/start')return Response.json({deviceCode:'d'.repeat(43),userCode:'ABCD123456',verificationUri:'https://www.melonbuild.com/api/cli/authorize',expiresIn:600,interval:5,...(process.env.CLI_TEST_DEVICE_NAME?{deviceNamesSupported:true}:{})});

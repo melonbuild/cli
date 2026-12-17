@@ -45,13 +45,16 @@ test('转发地址失败时直连 Figma 原地址；原图失效（403）不重�
   await assert.rejects(download(evil,{fetchImpl:down}),/仅支持/);
 });
 
-test('画布结构：分区里屏幕大小的 SECTION 是一帧，大分区继续往下找', async()=>{
+test('画布结构：CANVAS 和嵌套 SECTION 始终作为容器递归展开其中的帧', async()=>{
   const {canvasLayout}=await import('../src/preview.mjs');
   const ast={fileKey:'abcde',templates:{},nodes:[{id:'0:1',tag:'CANVAS',children:[{id:'1:1',tag:'SECTION',width:5000,height:3000,canvasXY:{x:-100,y:-50},children:[
-    {id:'2:1',tag:'FRAME',width:750,height:1334,canvasXY:{x:0,y:0}},{id:'2:2',tag:'SECTION',width:750,height:1334,canvasXY:{x:800,y:0},children:[{id:'3:1',tag:'FRAME',width:10,height:10,canvasXY:{x:800,y:0}}]}]}]}]};
+    {id:'2:1',tag:'FRAME',width:750,height:1334,canvasXY:{x:0,y:0}},
+    {id:'2:2',tag:'SECTION',width:978,height:94,canvasXY:{x:800,y:0},children:[
+      {id:'3:1',tag:'FRAME',width:310,height:94,canvasXY:{x:800,y:0}},
+      {id:'3:2',tag:'FRAME',width:310,height:94,canvasXY:{x:1134,y:0}}]}]}]}]};
   const l=canvasLayout(ast);
   assert.deepEqual(l.roots,['0:1']);assert.deepEqual(l.box,{x0:-100,y0:-50,x1:4900,y1:2950});
-  assert.deepEqual(l.frames.map(f=>f.id),['2:1','2:2']);
+  assert.deepEqual(l.frames.map(f=>f.id),['2:1','3:1','3:2']);
 });
 
 test('PNG 裁剪：解码后按坐标裁出的像素和原图一致', async()=>{

@@ -160,3 +160,24 @@ test('PNG 下载后做无损压缩：格式不变、体积变小；不是合法 
     assert.equal(entry.bytes,saved.length);
   }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('guide gets the same SVG hint on download and cache hit without changing AST or manifest',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'mb-svg-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const imageDir=join(dir,'assets'),output=join(dir,'design.json');
+  const data='<svg viewBox="0 0 4 4"><path d="M0 0H4V4Z" fill="#abc"/></svg>';
+  const doc={nodes:[{tag:'IMAGE-SVG',src:url}],templates:{}};
+  let calls=0;
+  const fetchImpl=async()=>{calls++;return new Response(data,{headers:{'content-type':'image/svg+xml'}})};
+  const fresh=new Map(),cached=new Map();
+  for(const svgHints of [fresh,cached]){
+    const result=await localizeImages(doc,{imageDir,output,fetchImpl,svgHints});
+    const node=result.ast.nodes[0];
+    assert.deepEqual(Object.keys(node),['tag','src']);
+    assert.match(svgHints.get(node.src),/"d":"M0 0H4V4Z"/);
+    assert.doesNotMatch(await readFile(result.manifestPath,'utf8'),/M0 0H4V4Z/);
+    assert.equal(await readFile(join(dir,node.src),'utf8'),data);
+  }
+  assert.equal(calls,1);
+  assert.deepEqual(fresh,cached);
+});

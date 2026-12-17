@@ -38,10 +38,11 @@ const help=`MelonBuild CLI ${version}
   -q, --quiet                 不逐张打印图片下载进度，只输出汇总
   --image-scale 1|2|3|4|auto  含照片的整组图片按 PNG 渲染的倍率；auto（默认）按屏幕宽度自动选
   --reuse-meta --with-ids --no-styles
-  --semantic-enhancement         实验功能，仅用于 exact AST，调用决策模型标注 UI 组件
+  --semantic-enhancement         实验功能，用于 AST（node-ast / prepare），调用决策模型标注 UI 组件与图标
   --force-refresh            重新生成；试用期间成功后扣一次
 
 prepare：先取设计总览和帧目录；--frames 只准备选中帧图和素材，--all 准备整稿。
+  --guide                    为选中帧生成本地开发指南和逐帧详情，完整结果见 index
   --dir <directory>          指定本地缓存目录（默认使用项目对应的系统缓存）
   --image-dir <directory>    将素材下载到项目指定目录；省略时保存在缓存中
   --force-refresh            更新设计 AST，并使用与其对应的预览缓存
@@ -97,13 +98,14 @@ async function main() {
   const {values:flags,positionals}=parseArgs({allowPositionals:true,options:{
     help:{type:'boolean',short:'h'},version:{type:'boolean',short:'v'},json:{type:'boolean'},output:{type:'string',short:'o'},format:{type:'string'},
     'image-dir':{type:'string'},'image-source':{type:'string'},reuse:{type:'string'},'reuse-meta':{type:'boolean'},'semantic-enhancement':{type:'boolean'},
-    'with-ids':{type:'boolean'},'image-scale':{type:'string'},quiet:{type:'boolean',short:'q'},'no-styles':{type:'boolean'},'force-refresh':{type:'boolean'},overwrite:{type:'boolean'},'no-browser':{type:'boolean'},'device-name':{type:'string'},all:{type:'boolean'},dev:{type:'boolean'},dir:{type:'string'},width:{type:'string'},frames:{type:'string'},
+    'with-ids':{type:'boolean'},'image-scale':{type:'string'},quiet:{type:'boolean',short:'q'},'no-styles':{type:'boolean'},'force-refresh':{type:'boolean'},overwrite:{type:'boolean'},'no-browser':{type:'boolean'},'device-name':{type:'string'},all:{type:'boolean'},guide:{type:'boolean'},dev:{type:'boolean'},dir:{type:'string'},width:{type:'string'},frames:{type:'string'},
   }});
   machine=!!flags.json;
   if(flags.version){console.log(version);return;}
   const command=positionals.shift();if(flags.help||!command){console.log(help);return;}
   if(!['login','logout','whoami','node-ast','node-summary','node-html','download-images','preview','prepare'].includes(command))throw new CliError('UNKNOWN_COMMAND','未知命令：'+command+'。使用 --help 查看帮助。');
   if(flags.all&&!['logout','prepare'].includes(command))throw new CliError('INVALID_OPTIONS','--all 仅用于 logout 或 prepare。');
+  if(flags.guide&&command!=='prepare')throw new CliError('INVALID_OPTIONS','--guide 仅用于 prepare。');
   if(flags.frames!==undefined&&command!=='prepare')throw new CliError('INVALID_OPTIONS','--frames 仅用于 prepare。');
   if(command==='prepare'&&flags.all&&flags.frames!==undefined)throw new CliError('INVALID_OPTIONS','--all 和 --frames 只能选一个。');
   const frameIds=command==='prepare'?parseFrameIds(flags.frames):[];
@@ -113,7 +115,7 @@ async function main() {
   if(format!=='json')throw new CliError('INVALID_FORMAT','对外 CLI 固定输出紧凑 JSON。');
   if(command==='node-summary'&&(format!=='json'||imageDir))throw new CliError('INVALID_OPTIONS','摘要输出 JSON，图片请通过 node-ast 获取。');
   if(flags.reuse&&!['none','exact','params','slots','components'].includes(flags.reuse))throw new CliError('INVALID_REUSE','不支持该复用模式。');
-  if(flags['semantic-enhancement']&&(command!=='node-ast'||(flags.reuse??'exact')!=='exact'))throw new CliError('INVALID_OPTIONS','--semantic-enhancement 仅用于 exact AST。');
+  if(flags['semantic-enhancement']&&!['node-ast','prepare'].includes(command))throw new CliError('INVALID_OPTIONS','--semantic-enhancement 仅用于 AST 输出（node-ast / prepare）。');
   if(flags['image-scale']!==undefined&&!['1','2','3','4','auto'].includes(flags['image-scale']))throw new CliError('INVALID_OPTIONS','--image-scale 只接受 1、2、3、4 或 auto。');
   if(flags['image-scale']!==undefined&&command!=='node-ast')throw new CliError('INVALID_OPTIONS','--image-scale 仅用于 node-ast。');
   if(flags['image-source']&&!['remote','local'].includes(flags['image-source']))throw new CliError('INVALID_OPTIONS','--image-source 支持 remote 或 local。');
@@ -177,16 +179,17 @@ async function main() {
     const url=target(positionals),clientMode=flags.dev?'dev':undefined;
     const request=async (...args)=>{requireLogin();return api(...args);};
     const summary=await prepareDesign({
-      url,ids:frameIds,all:!!flags.all,dir:flags.dir,imageDir,forceRefresh:!!flags['force-refresh'],clientMode,origin,
+      url,ids:frameIds,all:!!flags.all,guide:flags.guide,dir:flags.dir,imageDir,forceRefresh:!!flags['force-refresh'],semanticEnhancement:!!flags['semantic-enhancement'],clientMode,origin,
       api:request,signal:controller.signal,fetchAst:async()=>{
         const result=await request('/api/cli/v1/conversions',{
           url,outputs:['ast'],format:'json',reuse:'components',includeStyles:true,reuseMeta:false,withIds:false,
-          ...(clientMode?{clientMode}:{}),...(flags['force-refresh']?{forceRefresh:true}:{})
+          ...(clientMode?{clientMode}:{}),...(flags['force-refresh']?{forceRefresh:true}:{}),...(flags['semantic-enhancement']?{semanticEnhancement:true}:{})
         });
         return conversionAst(result);
       }
     });
-    console.log(JSON.stringify(summary));
+    const {index,ast,overview,guide,imageDir:assets,failed}=summary;
+    console.log(JSON.stringify(guide?{index,ast,overview,guide,imageDir:assets,failed}:summary));
     if(summary.failed.length) {
       for(const failure of summary.failed)console.error('['+failure.code+'] '+failure.message);
       process.exitCode=summary.failed.some(failure=>failure.code==='CLI_LOGIN_REQUIRED')?2:4;

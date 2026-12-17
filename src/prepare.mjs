@@ -6,6 +6,7 @@ import {CliError} from './api.mjs';
 import {imageLinks, localizeImages} from './assets.mjs';
 import {expandTree} from './expand.mjs';
 import {canvasLayout, preview, previewOverview} from './preview.mjs';
+import {writeGuide} from './guide.mjs';
 import {atomicWrite} from './storage.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -223,10 +224,10 @@ const frameFile = (id, ext = 'png') => id.replace(':','-')+'.'+ext;
 const previewExtensions = ['png','jpg','webp','svg','avif','gif','bmp','ico','pdf'];
 
 export async function prepareDesign({
-  url, ids, all, dir, imageDir, forceRefresh, clientMode, origin, fetchAst, api, signal, fetchImpl
+  url, ids, all, guide, dir, imageDir, forceRefresh, semanticEnhancement, clientMode, origin, fetchAst, api, signal, fetchImpl
 }) {
   const target = new URL(url);
-  const key = [origin,clientMode ?? 'default',target.pathname.split('/')[2],target.searchParams.get('node-id').replace('-',':')];
+  const key = [origin,clientMode ?? 'default',target.pathname.split('/')[2],target.searchParams.get('node-id').replace('-',':'),...(semanticEnhancement?['semantic']:[])];
   const base = await resolvePrepareBase(dir);
   const workspace = join(base,hash(JSON.stringify(key)).slice(0,20));
   return withLock(workspace,async()=>{
@@ -280,13 +281,16 @@ export async function prepareDesign({
       const results = await Promise.allSettled(tasks);
       for (const result of results) if (result.status==='rejected') problems.push(result.reason);
     };
-    let localized = false;
+    let localized, mappings, downloaded;
+    const svgHints = guide ? new Map() : undefined;
     const makeAssets = async () => {
       if (!selected) return;
-      const result = await localizeImages(scoped,{imageDir:assets,output:design,manifestPath,signal,fetchImpl});
+      const result = await localizeImages(scoped,{svgHints,imageDir:assets,output:design,manifestPath,signal,fetchImpl});
       await writeJson(design,result.ast);
-      await writeJson(imageMapFile,imageMap(scoped,frameNodes,result.assets,assets));
-      localized = true;
+      downloaded = result.assets;
+      mappings = imageMap(scoped,frameNodes,result.assets,assets);
+      await writeJson(imageMapFile,mappings);
+      localized = result.ast;
       if (result.failed.length) {
         problems.push(new CliError('ASSETS_INCOMPLETE', '有 '+result.failed.length+' 张素材未下载，详情见 '+manifestPath+'。'));
       }
@@ -310,6 +314,7 @@ export async function prepareDesign({
       frames, notes:catalog.notes, connectors:ast.connectors ?? [],
       failed:problems.map(error=>({code:error.code ?? 'PREPARE_FAILED',message:error.message}))
     };
+    if(guide && localized) summary.guide = await writeGuide(output,summary,localized,mappings,downloaded,svgHints);
     await writeJson(index,summary);
     return summary;
   });

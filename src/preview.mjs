@@ -30,22 +30,28 @@ function sizeOf(ast,n) {
   const body=typeof n.t==='string'?ast.templates?.[n.t]?.body:null,pick=k=>[n[k],n.canvasXY?.[k==='width'?'width':'height'],body?.[k]].find(v=>typeof v==='number'&&v>0);
   return {width:pick('width'),height:pick('height')};
 }
-/** 画布结构：顶层节点（渲染对象）、它们合起来的范围、每一帧（分区 / 画布里的直接子节点）的位置 */
+const FRAME_TAGS=new Set(['FRAME','GROUP','COMPONENT','COMPONENT_SET','INSTANCE']);
+/** 画布结构：顶层节点（渲染对象）、它们合起来的范围、每一帧（分区 / 画布里的容器帧）的位置 */
 export function canvasLayout(ast) {
-  const roots=(ast.nodes??[]).filter(n=>n?.id!==undefined),frames=[];let box=null;
+  const roots=(ast.nodes??[]).filter(n=>n?.id!==undefined),rawFrames=[];let box=null;
   const grow=(x,y,w,h)=>{box=box?{x0:Math.min(box.x0,x),y0:Math.min(box.y0,y),x1:Math.max(box.x1,x+w),y1:Math.max(box.y1,y+h)}:{x0:x,y0:y,x1:x+w,y1:y+h};};
   (function walk(list,top){for(const n of list??[]){
     if(!n||typeof n!=='object')continue;
     const p=n.canvasXY,{width,height}=sizeOf(ast,n),placed=p&&typeof p.x==='number'&&width&&height;
     if(top&&placed)grow(p.x,p.y,width,height);
-    // 分区里屏幕大小的 SECTION 是一帧（设计师常用 SECTION 画单屏），更大的才是装屏幕的分区
-    const screen=n.tag==='SECTION'&&!top&&width<=2000&&height<=6000;
-    if(n.tag==='CANVAS'||(n.tag==='SECTION'&&!screen)){walk(n.children,top&&!placed);continue;}
-    if(placed&&n.id!==undefined)frames.push({id:String(n.id),x:p.x,y:p.y,width,height});
+    // CANVAS 和 SECTION 始终是画布容器（含后端矫正为 SECTION 的多帧容器），统一继续递归找里面的帧
+    if(n.tag==='CANVAS'||n.tag==='SECTION'){walk(n.children,top&&!placed);continue;}
+    const tag=typeof n.t==='string'?ast.templates?.[n.t]?.body?.tag:n.tag;
+    if(placed&&n.id!==undefined&&FRAME_TAGS.has(tag))rawFrames.push({id:String(n.id),x:p.x,y:p.y,width,height});
   }})(roots.flatMap(r=>r.tag==='CANVAS'?(r.children??[]):[r]),true);
+  // 物理中心落在更大容器帧内部且尺寸更小的漂浮元素（如悬浮角标/滚动条）归属为该帧的 overlay，不单独成帧
+  const frames=rawFrames.filter(f=>{
+    const cx=f.x+f.width/2,cy=f.y+f.height/2;
+    return !rawFrames.some(o=>o!==f&&f.width<o.width&&f.height<o.height&&cx>=o.x&&cx<=o.x+o.width&&cy>=o.y&&cy<=o.y+o.height);
+  });
   return {roots:roots.map(r=>String(r.id)),box,frames};
 }
-const screenWidth=frames=>{const w=frames.map(f=>f.width).filter(w=>w>=320&&w<=1300);const m=new Map();for(const x of w)m.set(x,(m.get(x)||0)+1);return [...m].sort((a,b)=>b[1]-a[1])[0]?.[0]??375;};
+const screenWidth=frames=>{const w=frames.map(f=>f.width).filter(w=>w>=100);const m=new Map();for(const x of w)m.set(x,(m.get(x)||0)+1);return [...m].sort((a,b)=>b[1]-a[1])[0]?.[0]??375;};
 const clamp=s=>Math.max(0.01,Math.min(1,Math.round(s*1000)/1000));
 
 /** 只取低清总览，供确定实现范围。 */
@@ -98,7 +104,9 @@ async function previewCanvas(api,ast,{dir,width,quiet,fetchImpl,clientMode,signa
 }
 
 export async function preview(api,ast,ids,options={}) {
-  const {dir,width=400,quiet=false,fetchImpl=fetch,clientMode,signal,skipOverview,onlyFrames}=options;
+  const {dir,width:optWidth,quiet=false,fetchImpl=fetch,clientMode,signal,skipOverview,onlyFrames}=options;
+  const sw=screenWidth(canvasLayout(ast).frames);
+  const width=optWidth??Math.min(sw,800);
   if(!/^[a-zA-Z0-9]{5,128}$/.test(ast.fileKey??''))throw new CliError('INVALID_AST','AST 缺少 fileKey，请用 node-ast 重新获取。');
   const saved=[],failed=[];
   if(!ids.length) {

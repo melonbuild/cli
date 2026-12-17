@@ -117,8 +117,7 @@ test('semantic enhancement is forwarded only for an explicitly enabled exact AST
   const bodies=join(directory,'bodies.log'),env={CLI_TEST_BODY:bodies};
   await run(directory,['node-ast','Abc123','1:2'],env);
   await run(directory,['node-ast','Abc123','1:2','--semantic-enhancement'],env);
-  await assert.rejects(run(directory,['node-ast','Abc123','1:2','--reuse','slots','--semantic-enhancement'],env),e=>e.code===1&&/仅用于 exact AST/.test(e.stderr));
-  await assert.rejects(run(directory,['node-summary','Abc123','1:2','--semantic-enhancement'],env),e=>e.code===1&&/仅用于 exact AST/.test(e.stderr));
+  await assert.rejects(run(directory,['node-summary','Abc123','1:2','--semantic-enhancement'],env),e=>e.code===1&&/仅用于 AST/.test(e.stderr));
   const [ordinary,enhanced,...other]=(await readFile(bodies,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
   assert.equal('semanticEnhancement' in ordinary,false);
   assert.equal(enhanced.reuse,'exact');
@@ -201,6 +200,26 @@ test('prepare reuses AST, overview, frame previews and assets across separate in
   const calls=await readFile(log,'utf8');
   assert.equal(calls.match(/\/conversions/g).length,1);
   await rm(join(directory,'credential.json'));
+  assert.deepEqual(JSON.parse((await run(directory,detailArgs,env)).stdout),selected);
+  const brief=JSON.parse((await run(directory,[...detailArgs,'--guide'],env)).stdout);
+  assert.equal(brief.frames,undefined);
+  assert.equal(brief.ast,selected.ast);
+  const index=JSON.parse(await readFile(brief.index,'utf8'));
+  assert.deepEqual(index.frames,selected.frames);
+  assert.equal(index.guide,brief.guide);
+  const text=await readFile(brief.guide,'utf8');
+  assert.match(text,/原稿注释/);
+  assert.match(text,/1:1\/0 → 1:2/);
+  for(const frame of index.frames){
+    const path=join(brief.guide,'..',frame.id.replace(':','-')+'.txt');
+    const detail=await readFile(path,'utf8');
+    assert.match(detail,/IMAGE-SVG .*src="[^"]+\.svg".* svg=/);
+    assert.deepEqual(JSON.parse(detail.split(' svg=')[1].split('\n')[0]),{
+      viewBox:'0 0 44 86',shape:'path',d:'M43 86H0L43 43L0 0H43Z',fill:'#0066FF'
+    });
+    assert.doesNotMatch(detail,/https?:\/\//);
+  }
+  await assert.rejects(run(directory,['node-ast','Abc123','1:2','--guide']),/--guide/);
   assert.deepEqual(JSON.parse((await run(directory,detailArgs,env)).stdout),selected);
   assert.equal(await readFile(log,'utf8'),calls);
  } finally {await rm(directory,{recursive:true,force:true});}

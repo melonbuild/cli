@@ -3,6 +3,7 @@ import {mkdir,readFile,rm,lstat} from 'node:fs/promises';
 import {resolve,relative,dirname,join,sep} from 'node:path';
 import {atomicWrite} from './storage.mjs';
 import {CliError,readBounded,DEFAULT_ORIGIN,WEBSITE_ORIGIN} from './api.mjs';
+import {svgHint} from './svg-hint.mjs';
 import {createPngOptimizer} from './png.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 export function assetUrl(value) {
@@ -210,7 +211,7 @@ export async function localizeHtmlImages(html,options) {
   const result=html.replace(HTML_IMAGE,(whole,prefix,raw)=>{const path=local.replacements.get(raw.replaceAll('&amp;','&'));return path?prefix+safe(path):whole;});
   return {...local,html:result};
 }
-async function downloadImages(urls,names,{imageDir,output,manifestPath,fetchImpl=fetch,signal,onProgress=()=>{},maxImageBytes=64*1024*1024,maxTotalBytes=512*1024*1024}) {
+async function downloadImages(urls,names,{svgHints,imageDir,output,manifestPath,fetchImpl=fetch,signal,onProgress=()=>{},maxImageBytes=64*1024*1024,maxTotalBytes=512*1024*1024}) {
   const directory=resolve(imageDir),base=output?dirname(resolve(output)):process.cwd();
   await mkdir(directory,{recursive:true});
   manifestPath??=join(directory,'.melonbuild-assets.json');
@@ -222,14 +223,18 @@ async function downloadImages(urls,names,{imageDir,output,manifestPath,fetchImpl
       // 转发地址每小时会变，下载记录按 Figma 原地址记，重试时能复用已下载的文件
       const url=urls[cursor++],id=digest(relaySource(new URL(url))??url);
       try {
-        let file,checksum,bytes,info,restored=false;
+        let file,checksum,bytes,info,hint,restored=false;
         const cached=previous[id];
         if(cached&&/^[^/\\]{1,120}\.(svg|png|jpg|gif|webp|avif|bmp|ico|pdf)$/.test(cached.file??'')&&!cached.file.startsWith('.')) {
           file=join(directory,cached.file);
           const stat=await lstat(file).catch(()=>null);
           if(stat?.isFile()&&!stat.isSymbolicLink()&&stat.size<=maxImageBytes) {
             const data=await readFile(file);
-            if(digest(data)===cached.sha256){checksum=cached.sha256;bytes=data.length;info=resourceInfo(data,cached.file.split('.').pop());restored=true;}
+            if(digest(data)===cached.sha256){
+              checksum=cached.sha256;bytes=data.length;info=resourceInfo(data,cached.file.split('.').pop());
+              if(svgHints&&cached.file.endsWith('.svg'))hint=svgHint(data);
+              restored=true;
+            }
           }
         }
         if(!restored) {
@@ -241,6 +246,7 @@ async function downloadImages(urls,names,{imageDir,output,manifestPath,fetchImpl
           if(result.extension==='svg') {
             const text=result.data.toString('utf8'),fixed=repairSvg(text);
             if(fixed!==text){result.data=Buffer.from(fixed,'utf8');result.repaired=true;}
+            if(svgHints)hint=svgHint(result.data);
           }
           // PNG 做无损压缩：格式不变、逐像素一致
           if(result.extension==='png')result.data=await png.optimize(result.data);
@@ -259,7 +265,9 @@ async function downloadImages(urls,names,{imageDir,output,manifestPath,fetchImpl
         const filename=file.split(sep).pop();
         assets[id]={url,file:filename,sha256:checksum,bytes,...info};
         const local=relative(base,file).split(sep).join('/');
-        replacements.set(url,local.startsWith('.')?local:'./'+local);
+        const src=local.startsWith('.')?local:'./'+local;
+        replacements.set(url,src);
+        if(hint)svgHints.set(src,hint);
         onProgress({ok:true,restored,file,total:urls.length});
       }catch(e){if(signal?.aborted)throw new CliError('CANCELED','图片下载已取消。');failed.push({url,code:e.code||'IMAGE_DOWNLOAD_FAILED',message:e instanceof CliError?e.message:'图片下载失败，请检查网络后重试。'});onProgress({ok:false,total:urls.length});}
     }
