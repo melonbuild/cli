@@ -73,8 +73,21 @@ export async function previewOverview(api,ast,{dir,quiet,fetchImpl,clientMode,si
 async function previewCanvas(api,ast,{dir,width,quiet,fetchImpl,clientMode,signal,skipOverview,onlyFrames}) {
   const {roots,box,frames}=canvasLayout(ast);
   if(roots.length!==1||!box||!frames.length)return null;
-  const bw=box.x1-box.x0,scale=Math.max(0.05,clamp(width/screenWidth(frames)));
+  const bw=box.x1-box.x0,bh=box.y1-box.y0,sw=screenWidth(frames),scale=Math.max(0.05,clamp(width/sw));
   const targets=onlyFrames ? frames.filter(frame=>onlyFrames.has(frame.id)) : frames;
+  const fallbackIds=()=>{
+    // 超大画布回退按帧渲染时，跳过画布零散小标注/细长标题条（短边 <100px 或长宽比 >8），只渲染真实界面单元
+    const list=!onlyFrames&&targets.length>24
+      ? targets.filter(f=>{const mn=Math.min(f.width,f.height),mx=Math.max(f.width,f.height);return mn>=100&&mx/Math.max(1,mn)<=8;})
+      : targets;
+    return (list.length?list:targets).map(f=>f.id);
+  };
+  // Figma 单图渲染上限 4096px；提前算单屏有效像素宽，不够目标 75% 时直接跳过整图请求，改走按帧分批高清渲染
+  const expectedScreenPx=sw*Math.min(scale,4096/Math.max(1,bw,bh));
+  if(expectedScreenPx<width*0.75){
+    const overview=skipOverview?null:await previewOverview(api,ast,{dir,quiet,fetchImpl,clientMode,signal});
+    return {saved:overview?[overview]:[],failed:fallbackIds()};
+  }
   const [overview,b]=await Promise.all([
     skipOverview?null:previewOverview(api,ast,{dir,quiet,fetchImpl,clientMode,signal}),
     api('/api/cli/v1/previews',{fileKey:ast.fileKey,items:[{id:roots[0],scale}],...(clientMode?{clientMode}:{})})
@@ -82,8 +95,7 @@ async function previewCanvas(api,ast,{dir,width,quiet,fetchImpl,clientMode,signa
   const out=resolve(dir);await mkdir(out,{recursive:true});
   const saved=overview?[overview]:[];
   const link=b.images?.[roots[0]];
-  const allIds=targets.map(f=>f.id);
-  if(!link)return {saved,failed:allIds};
+  if(!link)return {saved,failed:fallbackIds()};
   let img;
   try {
     const {data}=await download(link,{fetchImpl,signal,maxImageBytes:256*1024*1024,timeoutMs:60000});
@@ -91,8 +103,8 @@ async function previewCanvas(api,ast,{dir,width,quiet,fetchImpl,clientMode,signa
   }catch(error){
     if(signal?.aborted||error.code==='UNSUPPORTED_IMAGE_HOST')throw error;
   }
-  if(!img)return {saved,failed:allIds};
-  // 渲染图的像素比例按实际尺寸算（Figma 遇到超大画布会自动缩小）
+  if(!img)return {saved,failed:fallbackIds()};
+  // 渲染图的像素比例按实际尺寸算
   const k=img.width/bw,failed=[];
   for(const f of targets) {
     const png=cropPng(img,(f.x-box.x0)*k,(f.y-box.y0)*k,f.width*k,f.height*k);
@@ -127,8 +139,8 @@ export async function preview(api,ast,ids,options={}) {
     }
     return id;
   });
-  // 按 24 个一批自动分批
-  for(let i=0;i<ids.length;i+=24){const r=await previewFrames(api,ast,ids.slice(i,i+24),{dir,width,quiet,fetchImpl,clientMode,signal});saved.push(...r.saved);failed.push(...r.failed);}
+  // 按 60 个一批自动分批
+  for(let i=0;i<ids.length;i+=60){const r=await previewFrames(api,ast,ids.slice(i,i+60),{dir,width,quiet,fetchImpl,clientMode,signal});saved.push(...r.saved);failed.push(...r.failed);}
   return {saved,failed};
 }
 async function previewFrames(api,ast,ids,{dir,width=400,quiet=false,fetchImpl=fetch,clientMode,signal}={}) {

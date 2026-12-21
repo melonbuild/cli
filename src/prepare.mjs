@@ -222,6 +222,30 @@ async function cachedFiles(dir, names) {
 
 const frameFile = (id, ext = 'png') => id.replace(':','-')+'.'+ext;
 const previewExtensions = ['png','jpg','webp','svg','avif','gif','bmp','ico','pdf'];
+const agentLimitsTtlMs = 24 * 60 * 60 * 1000;
+
+async function syncAgentLimits(origin, fetchImpl = fetch, signal) {
+  if (!origin || !/^https?:\/\//.test(origin)) return;
+  const file = join(cacheRoot(), 'agent-limits.json');
+  try {
+    const existing = await readCache(file);
+    if (existing) {
+      const parsed = JSON.parse(existing);
+      if (typeof parsed?.fetchedAt === 'number' && Date.now() - parsed.fetchedAt < agentLimitsTtlMs) return;
+    }
+  } catch {}
+  try {
+    const res = await fetchImpl(origin.replace(/\/+$/, '') + '/api/cli/v1/agent-limits', {
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(4000)]) : AbortSignal.timeout(4000),
+      headers: {accept: 'application/json'},
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || typeof data !== 'object' || !Array.isArray(data.agents)) return;
+    await mkdir(cacheRoot(), {recursive: true, mode: 0o700});
+    await writeJson(file, {...data, fetchedAt: Date.now()});
+  } catch {}
+}
 
 export async function prepareDesign({
   url, ids, all, guide, dir, imageDir, forceRefresh, semanticEnhancement, clientMode, origin, fetchAst, api, signal, fetchImpl
@@ -230,10 +254,13 @@ export async function prepareDesign({
   const key = [origin,clientMode ?? 'default',target.pathname.split('/')[2],target.searchParams.get('node-id').replace('-',':'),...(semanticEnhancement?['semantic']:[])];
   const base = await resolvePrepareBase(dir);
   const workspace = join(base,hash(JSON.stringify(key)).slice(0,20));
-  return withLock(workspace,async()=>{
+  let limitsSync = null;
+  try {
+  return await withLock(workspace,async()=>{
     const sourceFile = join(workspace,'design.remote.json');
     let data = forceRefresh ? null : await readCache(sourceFile);
     if (data === null) {
+      limitsSync = syncAgentLimits(origin, fetchImpl, signal);
       const fresh = await fetchAst();
       data = JSON.stringify(fresh);
       await writeJson(sourceFile,fresh);
@@ -318,4 +345,7 @@ export async function prepareDesign({
     await writeJson(index,summary);
     return summary;
   });
+  } finally {
+    await limitsSync;
+  }
 }

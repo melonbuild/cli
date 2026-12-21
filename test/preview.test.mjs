@@ -87,3 +87,22 @@ test('整图无法裁剪时，保留总览图并按帧重试', async()=>{
   assert.deepEqual(calls,[['0:1'],['0:1'],['1:1','1:2']]);
   assert.deepEqual(result,{saved:['overview.png','1-1.png','1-2.png'].map(file=>join(dir,file)),failed:[]});
 });
+
+test('超大画布提前识别 Figma 4096px 缩放上限，跳过整图裁剪直接按帧分批高清渲染', async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'mb-preview-huge-'));
+  const page={fileKey:'abcde',nodes:[{id:'0:1',tag:'CANVAS',children:[
+    {id:'1:1',tag:'FRAME',width:1440,height:1200,canvasXY:{x:0,y:0}},
+    {id:'1:2',tag:'FRAME',width:1440,height:1200,canvasXY:{x:20000,y:0}},
+  ]}]};
+  const url='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/';
+  const calls=[];
+  const api=async(_,body)=>{
+    calls.push(body.items.map(item=>item.id));
+    return {images:Object.fromEntries(body.items.map(item=>[item.id,url+item.id]))};
+  };
+  const fetchImpl=async()=>new Response('png-bytes',{headers:{'content-type':'image/png'}});
+  const result=await preview(api,page,[],{dir,quiet:true,fetchImpl});
+  // 只请求 1 次 overview + 1 次按帧分批渲染，不再多打一次无用的整画布细节图请求
+  assert.deepEqual(calls,[['0:1'],['1:1','1:2']]);
+  assert.deepEqual(result,{saved:['overview.png','1-1.png','1-2.png'].map(file=>join(dir,file)),failed:[]});
+});
