@@ -590,13 +590,17 @@ export async function writeGuide(output,summary,ast,mappings,downloaded,svgHints
         out.push(`${ann.node}${ann.nodeName?' '+JSON.stringify(ann.nodeName):''}: ${oneLine(ann.label)}${ann.properties?.length?' ['+ann.properties.join(',')+']':''}`);
       }
     }
-    out.push('','Shared templates (frame count, example):');
-    for(const [key,comp] of components)if(comp.frames.length>1){
-      const variants=!large?ast.templates[key].variants:null;
-      out.push(key+' '+short(comp.label,32)+' ×'+comp.frames.length+' '+comp.frames[0]+(variants?' '+JSON.stringify(variants):''));
+    if(!large){
+      out.push('','Shared templates (frame count, example):');
+      for(const [key,comp] of components)if(comp.frames.length>1){
+        const variants=ast.templates[key].variants;
+        out.push(key+' '+short(comp.label,32)+' ×'+comp.frames.length+' '+comp.frames[0]+(variants?' '+JSON.stringify(variants):''));
+      }
+      out.push('','Assets in '+summary.imageDir+':');
+      for(const [file,name] of assets)out.push([basename(file),short(name,32)].filter(Boolean).join(' '));
+    }else if(assets.size){
+      out.push('',`Assets: ${assets.size} files in ${summary.imageDir} (referenced inline as src= in MB get; run MB images <ast> to list all).`);
     }
-    out.push('','Assets in '+summary.imageDir+':');
-    for(const [file,name] of assets)out.push([basename(file),short(name,32)].filter(Boolean).join(' '));
     return out;
   };
   const compactBody=buildBody(false);
