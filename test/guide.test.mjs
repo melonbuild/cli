@@ -194,3 +194,10 @@ test('guide keeps 1-frame >12 KB compact, omits detail txt on large multi-frame 
   await assert.rejects(()=>readFile(join(dir,'1-1.txt'),'utf8'));
   await assert.rejects(()=>readFile(join(dir,'styles.txt'),'utf8'));
 });
+
+test('token names list only values present in the output', async () => {
+  const {tokenNameLines} = await import('../src/guide.mjs');
+  const tokens = {colors:{'#111111':'Text/primary','#222222':'unused'},text:{'14px/22px 400':'body','16px/24px 600':'title'}};
+  assert.deepEqual(tokenNameLines(tokens,['F1 {"size":14,"color":"#111111"}']).slice(2),['#111111 = Text/primary','14px/22px 400 = body']);
+  assert.deepEqual(tokenNameLines(undefined,['x']),[]);
+});

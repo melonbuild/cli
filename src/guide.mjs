@@ -60,6 +60,18 @@ function layoutResolver(styles) {
   return resolve;
 }
 
+// Designer style names, limited to values that occur in the given lines.
+export function tokenNameLines(tokens,lines){
+  const text=lines.join('\n'),out=[];
+  for(const [value,name] of Object.entries(tokens?.colors??{}))if(text.includes(value))out.push(value+' = '+name);
+  for(const [value,name] of Object.entries(tokens?.text??{})){
+    const m=/^([\d.]+)px/.exec(value);
+    if(m&&text.includes('"size":'+m[1]))out.push(value+' = '+name);
+  }
+  for(const [value,name] of Object.entries(tokens?.shadows??{}))if(text.includes(value))out.push(value+' = '+name);
+  return out.length?['','Design token names (value = name given by the designer; text is size/line-height weight):',...out]:[];
+}
+
 function makeTemplateTextPreview(templates){
   const memo=new Map();
   return function previewOf(key){
@@ -523,6 +535,7 @@ export async function writeGuide(output,summary,ast,mappings,downloaded,svgHints
     if(!sharedStyles)for(const k of allUsed)d.frameStyles.add(k);
     const refsHeader=[sharedStyles&&d.frameStyles.size?'Styles: styles.txt':'',d.frameTemplates.size?'Templates: templates.txt':''].filter(Boolean).join(' | ');
     const inlineStyles=!sharedStyles&&d.frameStyles.size?['','Styles (extends lists parents, local values override):',...[...d.frameStyles].map(styleLine)]:[];
+    if(inlineStyles.length)inlineStyles.push(...tokenNameLines(ast.designTokens,[...inlineStyles,...d.lines,...d.overlayLines]));
     d.detailLines=[d.id+' '+d.name+' '+d.size,'Preview: '+d.preview,...(refsHeader?[refsHeader]:[]),...d.lines,...d.overlayLines,...inlineStyles];
     frames[i].bytes=Buffer.byteLength(d.detailLines.join('\n')+'\n');
   }
@@ -531,6 +544,7 @@ export async function writeGuide(output,summary,ast,mappings,downloaded,svgHints
   if(sharedStyles&&allUsed.size){
     styleLines=['Styles (extends lists parents, local values override):'];
     for(const key of allUsed)styleLines.push(styleLine(key));
+    styleLines.push(...tokenNameLines(ast.designTokens,[...styleLines,...pendingDetails.flatMap(d=>d.lines)]));
     stylesBytes=Buffer.byteLength(styleLines.join('\n')+'\n');
   }
   if(emitted.size){
