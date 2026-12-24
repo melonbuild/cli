@@ -27,7 +27,7 @@ globalThis.fetch=async(input,options)=>{
   return Response.json({status:'approved',token,expiresAt:new Date(Date.now()+86400000).toISOString()});
  }
  if(options.headers.authorization!=='Bearer '+token)throw new Error('Missing platform credential');
- if(url.pathname.endsWith('/account'))return Response.json({actor:{displayName:'Fixture User',tier:'free'},freeQuota:{remaining,limit:10},freeAstMaxBytes:remaining?100000:30000,afterTrialAstMaxBytes:30000,subscriptionUrl:'https://www.melonbuild.com/subscribe'});
+ if(url.pathname.endsWith('/account'))return Response.json({actor:{displayName:'Fixture User',tier:'free'},freeQuota:{remaining,limit:10},freeAstMaxBytes:remaining?null:30000,afterTrialAstMaxBytes:30000,subscriptionUrl:'https://www.melonbuild.com/subscribe'});
  if(url.pathname.endsWith('/logout')){const body=JSON.parse(options.body);if(body.all!==undefined&&body.all!==true)throw new Error('Invalid revocation request');return Response.json({ok:true});}
  if(url.pathname.endsWith('/previews')){
   const {items}=JSON.parse(options.body);

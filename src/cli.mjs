@@ -40,7 +40,7 @@ const help=`MelonBuild CLI ${version}
   --image-scale 1|2|3|4|auto  含照片的整组图片按 PNG 渲染的倍率；auto（默认）按屏幕宽度自动选
   --reuse-meta --with-ids --no-styles
   --semantic-enhancement         实验功能，用于 AST（node-ast / prepare），调用决策模型标注 UI 组件与图标
-  --force-refresh            重新生成；试用期间成功后扣一次
+  --force-refresh            重新生成；试用期间，AST 超过 30 KB 的设计成功后扣一次
 
 prepare：先取设计总览和帧目录；--frames 只准备选中帧图和素材，--all 准备整稿。
   --guide                    为选中帧生成本地开发指南和逐帧详情，完整结果见 index
@@ -59,8 +59,8 @@ node-html：生成高还原度的结构化静态 HTML（样式内联，单个文
   --device-name <name>       账户页显示的设备名称，默认使用本机名称
   --version, --help
 
-免费试用：与网站共用累计 10 次，每次完整 AST 最多 100 KB。
-10 次用完后，AST 不超过 30 KB 的设计仍可免费获取 AST 或生成 HTML（按紧凑 JSON 计，含图片链接）。
+免费版：AST 不超过 30 KB 的设计不限次数，可获取 AST 或生成 HTML（按紧凑 JSON 计，含图片链接）。
+大设计稿体验：与网站共用累计 10 次，不限 AST 大小；只有 AST 超过 30 KB 的设计才扣次数。
 node-html 同样按这份设计的 AST 体积计限。
 图片二进制由本机下载，不计入 AST 大小。
 图片作为资源引用；类型、字节数和 SVG 内嵌图片标记见下载清单。
@@ -228,7 +228,7 @@ async function main() {
   if(command==='whoami') {
     const data=await api('/api/cli/v1/account');
     if(machine)console.log(JSON.stringify(data));
-    else console.log('账号：'+(data.actor.displayName||data.actor.userId)+'\n权限：'+data.actor.tier+'\n'+(data.freeQuota?'累计免费次数：'+data.freeQuota.remaining+' / '+data.freeQuota.limit+'\n'+(data.freeQuota.remaining>0?'试用期间每次 AST 上限：100 KB（node-html 同样适用）':'试用已用完，AST 不超过 30 KB 的设计仍可免费获取 AST 或生成 HTML'):'会员账号')+'\n订阅：'+data.subscriptionUrl);
+    else console.log('账号：'+(data.actor.displayName||data.actor.userId)+'\n权限：'+data.actor.tier+'\n'+(data.freeQuota?'累计免费次数：'+data.freeQuota.remaining+' / '+data.freeQuota.limit+'\n'+(data.freeQuota.remaining>0?'大设计稿体验不限 AST 大小；AST 不超过 30 KB 的设计不扣次数（node-html 同样适用）':'试用已用完，AST 不超过 30 KB 的设计仍可免费获取 AST 或生成 HTML'):'会员账号')+'\n订阅：'+data.subscriptionUrl);
     return;
   }
   const url=target(positionals);

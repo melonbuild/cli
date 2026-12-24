@@ -48,14 +48,14 @@ test('CLI re-login sends the chosen name and previous same-origin credential whe
  }finally{await rm(directory,{recursive:true,force:true});}
 });
 
-test('CLI distinguishes the 100 KB trial from 30 KB access after trial and still accepts a successful AST at zero',async()=>{
+test('CLI distinguishes the uncapped trial from 30 KB access after trial and still accepts a successful AST at zero',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild-cli-trial-'));
  try {
   await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
-  const trial=await run(directory,['whoami']);assert.match(trial.stdout,/100 KB/);assert.doesNotMatch(trial.stdout,/试用已用完/);
-  const after=await run(directory,['whoami'],{CLI_TEST_AFTER_TRIAL:'1'});assert.match(after.stdout,/试用已用完.*30 KB/);assert.doesNotMatch(after.stdout,/100 KB/);
+  const trial=await run(directory,['whoami']);assert.match(trial.stdout,/不限 AST 大小/);assert.doesNotMatch(trial.stdout,/100 KB/);assert.doesNotMatch(trial.stdout,/试用已用完/);
+  const after=await run(directory,['whoami'],{CLI_TEST_AFTER_TRIAL:'1'});assert.match(after.stdout,/试用已用完.*30 KB/);assert.doesNotMatch(after.stdout,/不限 AST 大小/);
   const ast=await run(directory,['node-ast','Abc123','1:2'],{CLI_TEST_AFTER_TRIAL:'1'});assert.ok(JSON.parse(ast.stdout).nodes);assert.match(ast.stderr,/后续 AST 不超过 30 KB 的设计仍可免费获取 AST 或生成 HTML/);
-  const help=await run(directory,['--help']);assert.match(help.stdout,/每次完整 AST 最多 100 KB/);assert.match(help.stdout,/10 次用完后.*30 KB/);
+  const help=await run(directory,['--help']);assert.match(help.stdout,/累计 10 次，不限 AST 大小/);assert.match(help.stdout,/不超过 30 KB 的设计不限次数/);
  }finally{await rm(directory,{recursive:true,force:true});}
 });
 
