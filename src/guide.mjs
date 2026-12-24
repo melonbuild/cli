@@ -483,7 +483,7 @@ export async function writeGuide(output,summary,ast,mappings,downloaded,svgHints
     const size=(frame.width??'?')+'×'+(frame.height??'?');
     const name=oneLine(frame.name||root.name);
     const detail=id.replace(':','-')+'.txt';
-    const preview=frame.preview?relative(output,frame.preview).replace(/\\/g,'/'):'unavailable';
+    const preview=frame.preview?relative(output,frame.preview).replace(/\\/g,'/'):(summary.deferredPreviews?'on-demand':'unavailable');
     const overlays=overlaysByFrame.get(id)??[];
     const overlayLines=[];
     const frameStyles=new Set(usedStyles);
@@ -618,9 +618,12 @@ export async function writeGuide(output,summary,ast,mappings,downloaded,svgHints
     return out;
   };
   const compactBody=buildBody(false);
+  const astPath=summary.ast||join(output,'design.json');
+  const deferredLine=summary.deferredPreviews?[`Frame previews deferred (large canvas). Fetch only the frames you need: melonbuild preview "${astPath}" <id1> <id2> ...`]:[];
   const compactHeader=[
     oneLine(ast.name),
     'SIZE_PLACEHOLDER',
+    ...deferredLine,
     'Details beside guide: 12:34 → 12-34.txt.'+(styleLines?' Shared styles: styles.txt.':'')+(tplLines?' Shared templates: templates.txt.':'')+' Preview paths relative to guide; asset src filenames live in '+summary.imageDir+'.',
     '×N counts identical siblings including the first. + repeated TEXT values lists each additional sibling in order, replacing literal TEXT strings top to bottom. ⟨…⟩ previews sample text inside a parameterless template.',
     'Similar frames (heuristic). +/− sample text differences vs first frame. Style IDs refer to '+(styleLines?'styles.txt.':'detail files.')
@@ -632,11 +635,11 @@ export async function writeGuide(output,summary,ast,mappings,downloaded,svgHints
   const rmQuiet=p=>unlink(p).catch(e=>{if(e?.code!=='ENOENT')throw e;});
   if(isLarge){
     await Promise.all([rmQuiet(join(output,'styles.txt')),rmQuiet(join(output,'templates.txt')),...pendingDetails.map(d=>rmQuiet(d.file))]);
-    const astPath=summary.ast||join(output,'design.json');
     const largeHeader=[
       oneLine(ast.name),
       `Size: large (base ${fmtKB(baseBytes)}, ${frames.length} frames, max ${fmtKB(maxFrameBytes)}/frame) — detail .txt files omitted; query the AST on demand.`,
       'AST: '+astPath,
+      ...deferredLine,
       'Preview paths relative to guide; asset src filenames live in '+summary.imageDir+'.',
       'Similar frames (heuristic). +/− sample text differences vs first frame.'
     ];

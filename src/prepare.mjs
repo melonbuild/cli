@@ -5,7 +5,7 @@ import {join, resolve} from 'node:path';
 import {CliError} from './api.mjs';
 import {imageLinks, localizeImages} from './assets.mjs';
 import {expandTree} from './expand.mjs';
-import {canvasLayout, preview, previewOverview} from './preview.mjs';
+import {canCropCanvas, canvasLayout, isPreviewableFrame, preview, previewOverview} from './preview.mjs';
 import {writeGuide} from './guide.mjs';
 import {atomicWrite} from './storage.mjs';
 
@@ -287,10 +287,16 @@ export async function prepareDesign({
     const manifestPath = selected ? join(workspace,'assets-'+hash(assets).slice(0,16)+'.json') : null;
     const previewOptions = {dir:previewDir,quiet:true,clientMode,signal,fetchImpl};
     const needOverview = catalog.single === null && catalog.layout.roots.length === 1 && !!catalog.layout.box;
-    const frameKeys = new Map(requested.map(id=>[id,previewExtensions.map(ext=>frameFile(id,ext))]));
+    const catalogFrames = new Map(catalog.frames.map(frame=>[frame.id,frame]));
+    // --all 多帧画布自动预览时，跳过细长横幅/批注条/极小碎片（文案与结构仍完整保留在 AST/guide 里）；用户显式 --frames 点名时照常渲染
+    const filteredTargets = all && requested.length > 1 ? requested.filter(id => isPreviewableFrame(catalogFrames.get(id))) : requested;
+    const previewTargets = filteredTargets.length ? filteredTargets : requested;
+    // 无法整图裁剪的多帧画布（>12 帧）不盲目全量预渲：只出总览图，交由模型看 guide.txt 按需调 preview 拉取需要的帧
+    const deferredPreviews = !!all && !canCropCanvas(ast) && previewTargets.length > 12;
+    const frameKeys = new Map(previewTargets.map(id=>[id,previewExtensions.map(ext=>frameFile(id,ext))]));
     const names = new Set(['overview.png',...[...frameKeys.values()].flat()]);
     const before = await cachedFiles(previewDir,names);
-    const missingFrames = requested.filter(id=>!frameKeys.get(id).some(file=>before.has(file)));
+    const missingFrames = deferredPreviews ? [] : previewTargets.filter(id=>!frameKeys.get(id).some(file=>before.has(file)));
     const missingOverview = needOverview && !before.has('overview.png');
     const layoutFrameIds = new Set(catalog.layout.frames.map(frame=>frame.id));
     const canvasSpan = catalog.layout.box ? Math.max(catalog.layout.box.x1-catalog.layout.box.x0, catalog.layout.box.y1-catalog.layout.box.y0) : Infinity;
@@ -328,15 +334,15 @@ export async function prepareDesign({
 
     const after = await cachedFiles(previewDir,names);
     const getFrame = id=>frameKeys.get(id)?.map(file=>after.get(file)).find(Boolean) ?? null;
-    const unavailable = requested.filter(id=>!getFrame(id));
+    const unavailable = deferredPreviews ? [] : previewTargets.filter(id=>!getFrame(id));
     if (unavailable.length) problems.push(new CliError('PREVIEW_INCOMPLETE','缺少帧图：'+unavailable.join(' ')));
     if (needOverview&&!after.has('overview.png')) problems.push(new CliError('OVERVIEW_INCOMPLETE','总览图未能生成。'));
-    const catalogFrames = new Map(catalog.frames.map(frame=>[frame.id,frame]));
     const frames = selected
       ? requested.map(id=>({...catalogFrames.get(id),id,name:catalogFrames.get(id)?.name ?? catalog.byId.get(id).name ?? '',preview:getFrame(id)}))
       : catalog.frames;
     const summary = {
       index, ast:localized ? design : sourceFile, sourceAst:sourceFile, overview:after.get('overview.png') ?? null,
+      ...(deferredPreviews ? {previewDir, deferredPreviews: true} : {}),
       imageDir:selected ? assets : null, imageMap:localized ? imageMapFile : null, assetManifest:manifestPath,
       frames, notes:catalog.notes, connectors:ast.connectors ?? [],
       failed:problems.map(error=>({code:error.code ?? 'PREPARE_FAILED',message:error.message}))

@@ -11,19 +11,24 @@ const nodeIdPattern=/^(?:\d{1,20}:\d{1,20}|I\d{1,20}:\d{1,20}(?:;\d{1,20}:\d{1,2
 const maxNodeIdLength=200;
 const fileStem=id=>id.replaceAll(':','-').replaceAll(';','_');
 
-/** 在 AST 里找节点的设计稿宽度。复用模板内的节点可能没有单独出现在节点树里。 */
-export function unitWidths(ast,ids) {
-  const want=new Set(ids),found=new Map();
-  (function walk(list){for(const n of list??[]){if(!n||typeof n!=='object')continue;
-    if(n.id!==undefined&&want.has(String(n.id))&&!found.has(String(n.id))){
-      const body=typeof n.t==='string'?ast.templates?.[n.t]?.body:null;
-      found.set(String(n.id),[n.width,n.canvasXY?.width,body?.width].find(w=>typeof w==='number'&&w>0));
-    }
-    walk(n.children);}})(ast.nodes);
-  return ids.map(id=>({id,width:found.get(id)}));
+/** 过滤掉画布上不需要单独渲染预览图的细长横幅/批注条/极小碎片（短边 <100px 或长宽比 >8）。 */
+export function isPreviewableFrame(f) {
+  const w=f?.width??0,h=f?.height??0;
+  if(!(w>0&&h>0))return true;
+  const mn=Math.min(w,h),mx=Math.max(w,h);
+  return mn>=100&&mx/mn<=8;
 }
-export function previewItems(ast,ids,targetWidth) {
-  return unitWidths(ast,ids).map(({id,width})=>({id,scale:width?Math.max(0.05,Math.min(1,Math.round(targetWidth/width*100)/100)):0.5}));
+export function previewItems(ids,scale=1) {
+  const s=Math.max(0.25,Math.min(1,Math.round(scale*100)/100));
+  return ids.map(id=>({id,scale:s}));
+}
+/** 简单的受控并发执行器，任一任务抛出即传播错误。 */
+async function mapPool(items,limit,fn) {
+  if(!items.length)return [];
+  const results=new Array(items.length);let cursor=0;
+  const worker=async()=>{while(cursor<items.length){const i=cursor++;results[i]=await fn(items[i],i);}};
+  await Promise.all(Array.from({length:Math.min(limit,items.length)},worker));
+  return results;
 }
 /** 节点的设计稿尺寸：自身宽高、canvasXY 里的宽高，或模板主体的宽高 */
 function sizeOf(ast,n) {
@@ -51,7 +56,6 @@ export function canvasLayout(ast) {
   });
   return {roots:roots.map(r=>String(r.id)),box,frames};
 }
-const screenWidth=frames=>{const w=frames.map(f=>f.width).filter(w=>w>=100);const m=new Map();for(const x of w)m.set(x,(m.get(x)||0)+1);return [...m].sort((a,b)=>b[1]-a[1])[0]?.[0]??375;};
 const clamp=s=>Math.max(0.01,Math.min(1,Math.round(s*1000)/1000));
 
 /** 只取低清总览，供确定实现范围。 */
@@ -69,24 +73,32 @@ export async function previewOverview(api,ast,{dir,quiet,fetchImpl,clientMode,si
   return file;
 }
 
-/** 整张画布用细节图倍率渲染，在本地按坐标裁出每一帧。 */
-async function previewCanvas(api,ast,{dir,width,quiet,fetchImpl,clientMode,signal,skipOverview,onlyFrames}) {
+/** 判断画布能否通过单次整图渲染在本地按目标倍率裁出所有帧（未触及 Figma 4096px 上限）。 */
+export function canCropCanvas(ast,scale=1) {
+  const {roots,box,frames}=canvasLayout(ast);
+  if(roots.length!==1||!box||!frames.length)return false;
+  const bw=box.x1-box.x0,bh=box.y1-box.y0;
+  return Math.max(bw,bh)*scale<=4096;
+}
+
+/** 整张画布按目标倍率渲染，在本地按坐标裁出每一帧。 */
+async function previewCanvas(api,ast,{dir,scale,quiet,fetchImpl,clientMode,signal,skipOverview,onlyFrames}) {
   const {roots,box,frames}=canvasLayout(ast);
   if(roots.length!==1||!box||!frames.length)return null;
-  const bw=box.x1-box.x0,bh=box.y1-box.y0,sw=screenWidth(frames),scale=Math.max(0.05,clamp(width/sw));
+  const bw=box.x1-box.x0;
   const targets=onlyFrames ? frames.filter(frame=>onlyFrames.has(frame.id)) : frames;
   const fallbackIds=()=>{
-    // 超大画布回退按帧渲染时，跳过画布零散小标注/细长标题条（短边 <100px 或长宽比 >8），只渲染真实界面单元
-    const list=!onlyFrames&&targets.length>24
-      ? targets.filter(f=>{const mn=Math.min(f.width,f.height),mx=Math.max(f.width,f.height);return mn>=100&&mx/Math.max(1,mn)<=8;})
-      : targets;
+    // 超大画布回退按帧渲染时，跳过画布零散小标注/细长标题条，只渲染真实界面单元
+    const list=!onlyFrames&&targets.length>24 ? targets.filter(isPreviewableFrame) : targets;
     return (list.length?list:targets).map(f=>f.id);
   };
-  // Figma 单图渲染上限 4096px；提前算单屏有效像素宽，不够目标 75% 时直接跳过整图请求，改走按帧分批高清渲染
-  const expectedScreenPx=sw*Math.min(scale,4096/Math.max(1,bw,bh));
-  if(expectedScreenPx<width*0.75){
-    const overview=skipOverview?null:await previewOverview(api,ast,{dir,quiet,fetchImpl,clientMode,signal});
-    return {saved:overview?[overview]:[],failed:fallbackIds()};
+  // 超出 Figma 单图 4096px 渲染上限时跳过整图请求，改走按帧分批渲染（总览图与帧批次并发执行）
+  if(!canCropCanvas(ast,scale)){
+    return {
+      saved:[],
+      failed:fallbackIds(),
+      overviewTask:skipOverview?null:()=>previewOverview(api,ast,{dir,quiet,fetchImpl,clientMode,signal}),
+    };
   }
   const [overview,b]=await Promise.all([
     skipOverview?null:previewOverview(api,ast,{dir,quiet,fetchImpl,clientMode,signal}),
@@ -116,17 +128,21 @@ async function previewCanvas(api,ast,{dir,width,quiet,fetchImpl,clientMode,signa
 }
 
 export async function preview(api,ast,ids,options={}) {
-  const {dir,width:optWidth,quiet=false,fetchImpl=fetch,clientMode,signal,skipOverview,onlyFrames}=options;
-  const sw=screenWidth(canvasLayout(ast).frames);
-  const width=optWidth??Math.min(sw,800);
+  const {dir,scale:optScale=1,quiet=false,fetchImpl=fetch,clientMode,signal,skipOverview,onlyFrames}=options;
+  const scale=Math.max(0.25,Math.min(1,Math.round(optScale*100)/100));
   if(!/^[a-zA-Z0-9]{5,128}$/.test(ast.fileKey??''))throw new CliError('INVALID_AST','AST 缺少 fileKey，请用 node-ast 重新获取。');
   const saved=[],failed=[];
+  let overviewTask=null;
   if(!ids.length) {
-    const r=await previewCanvas(api,ast,{dir,width,quiet,fetchImpl,clientMode,signal,skipOverview,onlyFrames});
+    const r=await previewCanvas(api,ast,{dir,scale,quiet,fetchImpl,clientMode,signal,skipOverview,onlyFrames});
     if(r){
       saved.push(...r.saved);
+      overviewTask=r.overviewTask??null;
       ids=r.failed;
-      if(!ids.length)return {saved,failed};
+      if(!ids.length){
+        if(overviewTask){const file=await overviewTask();if(file)saved.push(file);}
+        return {saved,failed};
+      }
     }else{
       ids=onlyFrames ? [...onlyFrames] : canvasLayout(ast).frames.map(f=>f.id);
     }
@@ -139,24 +155,36 @@ export async function preview(api,ast,ids,options={}) {
     }
     return id;
   });
-  // 按 60 个一批自动分批
-  for(let i=0;i<ids.length;i+=60){const r=await previewFrames(api,ast,ids.slice(i,i+60),{dir,width,quiet,fetchImpl,clientMode,signal});saved.push(...r.saved);failed.push(...r.failed);}
+  // 按 60 个一批分批，总览图与各批次受控并发（最多 2 个，与服务端 per-token 上限对齐）
+  const batches=[];
+  for(let i=0;i<ids.length;i+=60)batches.push(ids.slice(i,i+60));
+  const tasks=[
+    ...(overviewTask?[async()=>{const file=await overviewTask();return {saved:file?[file]:[],failed:[]};}]:[]),
+    ...batches.map(batch=>()=>previewFrames(api,ast,batch,{dir,scale,quiet,fetchImpl,clientMode,signal})),
+  ];
+  const results=await mapPool(tasks,2,fn=>fn());
+  for(const r of results){saved.push(...r.saved);failed.push(...r.failed);}
   return {saved,failed};
 }
-async function previewFrames(api,ast,ids,{dir,width=400,quiet=false,fetchImpl=fetch,clientMode,signal}={}) {
-  const items=previewItems(ast,ids,width);
+async function previewFrames(api,ast,ids,{dir,scale=1,quiet=false,fetchImpl=fetch,clientMode,signal}={}) {
+  const items=previewItems(ids,scale);
   const result=await api('/api/cli/v1/previews',{fileKey:ast.fileKey,items,...(clientMode?{clientMode}:{})});
   const out=resolve(dir);await mkdir(out,{recursive:true});
-  const saved=[],failed=[];
-  for(const id of ids) {
+  const outcomes=await mapPool(ids,6,async id=>{
     const link=result.images?.[id];
-    if(!link){failed.push(id);continue;}
+    if(!link)return {ok:false,id};
     try {
       const {data,extension}=await download(link,{fetchImpl,signal,maxImageBytes:20*1024*1024});
       const file=join(out,fileStem(id)+'.'+extension);
       await atomicWrite(file,data,{overwrite:true});
-      saved.push(file);if(!quiet)console.error('已保存：'+file);
-    }catch(e){if(signal?.aborted||e instanceof CliError&&e.code==='UNSUPPORTED_IMAGE_HOST')throw e;failed.push(id);}
-  }
+      if(!quiet)console.error('已保存：'+file);
+      return {ok:true,file};
+    }catch(e){
+      if(signal?.aborted||e instanceof CliError&&e.code==='UNSUPPORTED_IMAGE_HOST')throw e;
+      return {ok:false,id};
+    }
+  });
+  const saved=[],failed=[];
+  for(const o of outcomes){if(o.ok)saved.push(o.file);else failed.push(o.id);}
   return {saved,failed};
 }

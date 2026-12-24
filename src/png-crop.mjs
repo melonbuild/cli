@@ -32,12 +32,19 @@ export function decodePng(buf) {
 
 function chunk(name,body){const head=Buffer.alloc(8);head.writeUInt32BE(body.length,0);head.write(name,4,'ascii');const tail=Buffer.alloc(4);tail.writeUInt32BE(crc(Buffer.concat([head.subarray(4),body])),0);return Buffer.concat([head,body,tail]);}
 
+/** 将 8 位 RGB / RGBA 像素缓冲编码为 PNG。 */
+export function encodePng(width,height,data,channels=4) {
+  const stride=width*channels,raw=Buffer.alloc((stride+1)*height);
+  for(let r=0;r<height;r++){raw[r*(stride+1)]=0;data.copy(raw,r*(stride+1)+1,r*stride,(r+1)*stride);}
+  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(width,0);ihdr.writeUInt32BE(height,4);ihdr[8]=8;ihdr[9]=channels===4?6:2;
+  return Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+}
+
 /** 裁出 [x,y,w,h]（会截到图片范围内），编码成 PNG；范围为空返回 null */
 export function cropPng(img,x,y,w,h) {
   const x0=Math.max(0,Math.round(x)),y0=Math.max(0,Math.round(y)),x1=Math.min(img.width,Math.round(x+w)),y1=Math.min(img.height,Math.round(y+h));
   if(x1<=x0||y1<=y0)return null;
-  const cw=x1-x0,ch=y1-y0,c=img.channels,stride=img.width*c,raw=Buffer.alloc((cw*c+1)*ch);
-  for(let r=0;r<ch;r++){raw[r*(cw*c+1)]=0;img.data.copy(raw,r*(cw*c+1)+1,(y0+r)*stride+x0*c,(y0+r)*stride+x1*c);}
-  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(cw,0);ihdr.writeUInt32BE(ch,4);ihdr[8]=8;ihdr[9]=c===4?6:2;
-  return Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+  const cw=x1-x0,ch=y1-y0,c=img.channels,stride=img.width*c,out=Buffer.alloc(cw*ch*c);
+  for(let r=0;r<ch;r++)img.data.copy(out,r*cw*c,(y0+r)*stride+x0*c,(y0+r)*stride+x1*c);
+  return encodePng(cw,ch,out,c);
 }

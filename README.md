@@ -166,7 +166,7 @@ melonbuild prepare 'https://www.figma.com/design/FILEKEY?node-id=0-1' --all --gu
 melonbuild preview ./design/ast.json.remote.json --dir .preview
 ```
 
-省略节点 ID 时，保存整张画布的总览图 `overview.png`，并在本地裁出各帧截图（`1:215` → `1-215.png`）。`--width` 可调整预览宽度，默认 400px。
+省略节点 ID 时，保存整张画布的总览图 `overview.png`，并在本地裁出各帧截图（`1:215` → `1-215.png`）。省略 `--dir` 时默认保存到 `<ast>` 对应的缓存 `preview/` 目录；默认按原尺寸（`--scale 1`）出图，可用 `--scale <0.25-1>` 按需缩小。
 
 显式传入节点 ID 可以只渲染指定节点，支持画板、普通图层和组件实例内部的节点。含分号的 ID 请加引号，可以和普通 ID 一起传入。
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import {parseArgs} from 'node:util';
-import {readFile} from 'node:fs/promises';
+import {readFile,realpath} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -10,6 +10,7 @@ import {CliError,createApi,apiOrigin,browserOrigin,DEFAULT_ORIGIN,WEBSITE_ORIGIN
 import {configDirectory,loadCredential,saveCredential,clearCredential,atomicWrite,preflight} from './storage.mjs';
 import {localizeImages,imageLinks,localizeHtmlImages,htmlImageLinks} from './assets.mjs';
 import {preview} from './preview.mjs';
+import {packPreviewSheets} from './png-sheet.mjs';
 import {prepareDesign,parseFrameIds} from './prepare.mjs';
 const version=typeof MELONBUILD_VERSION==='undefined'?'0.1.0-dev':MELONBUILD_VERSION;
 const controller=new AbortController();
@@ -27,7 +28,7 @@ const help=`MelonBuild CLI ${version}
   melonbuild node-html <Figma链接> --output page.html --image-dir ./images
   melonbuild download-images <ast.remote.json> --image-dir ./images --output ast.json
   melonbuild prepare <Figma链接> [--frames 1:608,1:3380 | --all] [--image-dir ./public/images]
-  melonbuild preview <ast.json> [节点ID…] --dir ./preview [--width 400]
+  melonbuild preview <ast.json> [节点ID…] [--dir ./preview] [--scale 1]
 
 选项：
   -o, --output <file>          保存结果；省略时正文写 stdout
@@ -43,12 +44,12 @@ const help=`MelonBuild CLI ${version}
 
 prepare：先取设计总览和帧目录；--frames 只准备选中帧图和素材，--all 准备整稿。
   --guide                    为选中帧生成本地开发指南和逐帧详情，完整结果见 index
-  --dir <directory>          指定本地缓存目录（默认使用项目对应的系统缓存）
+  --dir <directory> --scale <0.25-1>          指定本地缓存目录（默认使用项目对应的系统缓存）
   --image-dir <directory>    将素材下载到项目指定目录；省略时保存在缓存中
   --force-refresh            更新设计 AST，并使用与其对应的预览缓存
 
 preview：省略节点 ID 时保存画布总览 overview.png 和各帧截图。指定节点 ID 时按批渲染，支持实例内部节点 ID（如 'I12:34;56:78'）。不计次数。
-  --dir <directory> --width <px>
+  --dir <directory> --scale <0.25-1>
 
 node-html：生成高还原度的结构化静态 HTML（样式内联，单个文件）。
 不加 --image-dir 时保留 Figma 临时图片链接，链接过期后图片无法显示。
@@ -98,7 +99,7 @@ async function main() {
   const {values:flags,positionals}=parseArgs({allowPositionals:true,options:{
     help:{type:'boolean',short:'h'},version:{type:'boolean',short:'v'},json:{type:'boolean'},output:{type:'string',short:'o'},format:{type:'string'},
     'image-dir':{type:'string'},'image-source':{type:'string'},reuse:{type:'string'},'reuse-meta':{type:'boolean'},'semantic-enhancement':{type:'boolean'},
-    'with-ids':{type:'boolean'},'image-scale':{type:'string'},quiet:{type:'boolean',short:'q'},'no-styles':{type:'boolean'},'force-refresh':{type:'boolean'},overwrite:{type:'boolean'},'no-browser':{type:'boolean'},'device-name':{type:'string'},all:{type:'boolean'},guide:{type:'boolean'},dev:{type:'boolean'},dir:{type:'string'},width:{type:'string'},frames:{type:'string'},
+    'with-ids':{type:'boolean'},'image-scale':{type:'string'},quiet:{type:'boolean',short:'q'},'no-styles':{type:'boolean'},'force-refresh':{type:'boolean'},overwrite:{type:'boolean'},'no-browser':{type:'boolean'},'device-name':{type:'string'},all:{type:'boolean'},guide:{type:'boolean'},dev:{type:'boolean'},dir:{type:'string'},scale:{type:'string'},frames:{type:'string'},
   }});
   machine=!!flags.json;
   if(flags.version){console.log(version);return;}
@@ -131,8 +132,11 @@ async function main() {
     await writeAst(ast,{output,format,imageDir,overwrite:flags.overwrite,source,quiet:!!flags.quiet});return;
   }
   if(command==='preview') {
-    if(positionals.length<1||!flags.dir)throw new CliError('INVALID_OPTIONS','用法：preview <ast.json> [节点ID…] --dir <目录> [--width 400]。');
-    if(flags.width!==undefined&&!/^\d{2,4}$/.test(flags.width))throw new CliError('INVALID_OPTIONS','--width 是 50–2000 的整数像素。');
+    if(positionals.length<1)throw new CliError('INVALID_OPTIONS','用法：preview <ast.json> [节点ID…] [--dir <目录>] [--scale 1]。');
+    if(flags.scale!==undefined){
+      const s=Number(flags.scale);
+      if(!Number.isFinite(s)||s<0.25||s>1)throw new CliError('INVALID_OPTIONS','--scale 是 0.25–1 之间的倍率（默认 1，原尺寸）。');
+    }
   }
   const saved=command==='login'?await loadCredential(directory).catch(()=>null):await loadCredential(directory);
   const origin=apiOrigin(process.env.MELONBUILD_API_URL??(command==='login'?DEFAULT_ORIGIN:saved?.origin??DEFAULT_ORIGIN));
@@ -202,10 +206,22 @@ async function main() {
     await clearCredential(directory);console.error(flags.all?'已退出，当前账号的全部 CLI 登录凭据已撤销。':'已退出，此设备的登录凭据已撤销。');return;
   }
   if(command==='preview') {
-    const ast=validateAst(JSON.parse(await readFile(resolve(positionals[0]),'utf8')));
-    const width=Math.max(50,Math.min(2000,Number(flags.width??400)));
-    const {saved:files,failed}=await preview(api,ast,positionals.slice(1),{dir:flags.dir,width,quiet:!!flags.quiet,signal:controller.signal,...(flags.dev?{clientMode:'dev'}:{})});
-    if(machine)console.log(JSON.stringify({saved:files,failed}));else for(const f of files)console.log(f);
+    const astFile=resolve(positionals[0]);
+    const ast=validateAst(JSON.parse(await readFile(astFile,'utf8')));
+    const outDir=flags.dir??join(await realpath(astFile).catch(()=>astFile),'..','..','preview');
+    const scale=flags.scale===undefined?1:Number(flags.scale);
+    const {saved:files,failed}=await preview(api,ast,positionals.slice(1),{dir:outDir,scale,quiet:!!flags.quiet,signal:controller.signal,...(flags.dev?{clientMode:'dev'}:{})});
+    const {sheets,packedFiles}=await packPreviewSheets(files,outDir);
+    if(machine) {
+      console.log(JSON.stringify({saved:files,failed,...(sheets.length?{sheets}:{})}));
+    } else {
+      for(const f of files) {
+        if(!packedFiles.has(f))console.log(f);
+      }
+      for(const [i,s] of sheets.entries()) {
+        console.log(`${s.path}  [拼版 ${i+1}，含 ${s.ids.length} 张小图，从左到右、上到下：${s.ids.join(', ')}；各单图仍保留在同目录]`);
+      }
+    }
     if(failed.length){console.error('未能渲染：'+failed.join(' ')+'（可能是空白或不可见的节点）');process.exitCode=4;}
     return;
   }
