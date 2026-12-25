@@ -272,7 +272,7 @@ corepack pnpm run build
 corepack pnpm test
 ```
 
-测试使用模拟接口和临时文件，无需 Figma 账号。CI 覆盖 Windows / macOS / Linux 和 Node.js 20.3 / 22 / 24；包含带中文、空格的路径和本地图片下载。Windows 上的 Unix 权限测试会跳过；文件符号链接测试需要系统允许创建符号链接，目录 junction 检查会单独执行。
+测试使用模拟接口和临时文件，无需 Figma 账号。CI 在 Linux 和 Windows 上覆盖 Node.js 20 / 24，通过后才发布；macOS 仅作参考，不阻塞发布。测试包含带中文、空格的路径和本地图片下载。Windows 上的 Unix 权限测试会跳过；文件符号链接测试需要系统允许创建符号链接，目录 junction 检查会单独执行。
 
 ## 发布 npm 包
 
