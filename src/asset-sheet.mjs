@@ -110,21 +110,30 @@ function compositeRgba(dstRgb,dw,dh,dx,dy,rgba,sw,sh) {
   }
 }
 
+function svgInnerBody(svg) {
+  const m=/^<svg\b([^<>]*)>([\s\S]*)<\/svg>$/i.exec(svg.trim());
+  if(!m)return null;
+  if(!/\bviewBox\s*=\s*["']0(?:\.0+)?[\s,]+0(?:\.0+)?[\s,]+[\d.]+[\s,]+[\d.]+["']/i.test(m[1]))return null;
+  const body=m[2].trim();
+  return body||null;
+}
+
 async function renderFileItem(fp,iconMax) {
   const name=basename(fp);
   const ext=extname(fp).toLowerCase();
   if(ext!=='.svg'&&!Object.hasOwn(RASTER_MIME,ext))return null;
-  let svgStr,origDim=null;
+  let svgStr,origDim=null,innerBody=null;
   if(ext==='.svg') {
     svgStr=await readFile(fp,'utf8');
     origDim=svgDimensions(svgStr);
+    innerBody=svgInnerBody(svgStr);
   }else {
     const buf=await readFile(fp);
     origDim=ext==='.png'?pngDimensions(buf):(ext==='.jpg'||ext==='.jpeg')?jpegDimensions(buf):null;
     svgStr=`<svg xmlns="http://www.w3.org/2000/svg" width="${iconMax}" height="${iconMax}" viewBox="0 0 ${iconMax} ${iconMax}"><image href="data:${RASTER_MIME[ext]};base64,${buf.toString('base64')}" width="${iconMax}" height="${iconMax}" preserveAspectRatio="xMidYMid meet"/></svg>`;
   }
   const {w,h,rgba}=renderSvgFit(svgStr,iconMax);
-  return {fp,name,ext,origDim,w,h,rgba};
+  return {fp,name,ext,origDim,innerBody,w,h,rgba};
 }
 
 // 视觉去重仅对图标/小图形生效（<=128px 时 64px 渲染最多 2x 降采样，细节不失真）；
@@ -198,10 +207,45 @@ export async function findProportionalSvgDuplicates(files) {
     }catch{}
   }
 
-  // 按宽高比分桶，避免全量 O(N^2) 比对；超大 SVG 仅进渲染缓存、不参与降采样视觉去重
+  const isFallback=name=>/^(?:icon(?:-image)?|image)-[0-9a-f]{4}\.[a-z0-9]+$/i.test(name);
+
+  // 1) 确定性 1px 透明边缘取整去重：内部 SVG 源码逐字节完全一致、viewBox 起点同为 (0,0)、
+  //    宽/高各差 <=1px 且宽高比差 <=0.02（如 Figma 亚像素取整导致的 43×87 vs 43×86），保留更紧凑的一份。
+  const byBody=new Map();
+  for(const it of items) {
+    if(!it.innerBody||!it.origDim?.w||!it.origDim?.h)continue;
+    const list=byBody.get(it.innerBody)??[];
+    list.push(it);
+    byBody.set(it.innerBody,list);
+  }
+  for(const list of byBody.values()) {
+    if(list.length<2)continue;
+    const clusters=[];
+    for(const it of list) {
+      const hit=clusters.find(c=>{
+        const a=c[0];
+        return Math.abs(a.origDim.w-it.origDim.w)<=1&&Math.abs(a.origDim.h-it.origDim.h)<=1&&
+          Math.abs(a.origDim.w/a.origDim.h-it.origDim.w/it.origDim.h)<=0.02;
+      });
+      if(hit)hit.push(it);else clusters.push([it]);
+    }
+    for(const cluster of clusters) {
+      if(cluster.length<2)continue;
+      let keeper=cluster[0],bestSum=keeper.origDim.w+keeper.origDim.h;
+      for(let i=1;i<cluster.length;i++) {
+        const cur=cluster[i],curSum=cur.origDim.w+cur.origDim.h;
+        if(curSum<bestSum||(curSum===bestSum&&isFallback(keeper.name)&&!isFallback(cur.name))) {
+          keeper=cur;bestSum=curSum;
+        }
+      }
+      for(const it of cluster)if(it.fp!==keeper.fp)duplicates.set(it.fp,keeper.fp);
+    }
+  }
+
+  // 2) 按宽高比分桶，避免全量 O(N^2) 比对；超大 SVG 仅进渲染缓存、不参与降采样视觉去重
   const buckets=new Map();
   for(const it of items) {
-    if(!it.origDim?.w||!it.origDim?.h)continue;
+    if(duplicates.has(it.fp)||!it.origDim?.w||!it.origDim?.h)continue;
     if(Math.max(it.origDim.w,it.origDim.h)>MAX_PROP_SVG_SIDE)continue;
     const key=`${it.w}x${it.h}`;
     const list=buckets.get(key)??[];
@@ -219,7 +263,6 @@ export async function findProportionalSvgDuplicates(files) {
     for(const cluster of clusters) {
       if(cluster.length<2)continue;
       // 保留最大边尺寸更大的一份；同尺寸时优先保留非兜底占位名，其余按原始顺序留第一个
-      const isFallback=name=>/^(?:icon(?:-image)?|image)-[0-9a-f]{4}\.[a-z0-9]+$/i.test(name);
       let keeper=cluster[0];
       let bestMax=Math.max(keeper.origDim.w,keeper.origDim.h);
       for(let i=1;i<cluster.length;i++) {
@@ -232,6 +275,11 @@ export async function findProportionalSvgDuplicates(files) {
         if(it.fp!==keeper.fp)duplicates.set(it.fp,keeper.fp);
       }
     }
+  }
+  for(const [dup,keep] of duplicates) {
+    let root=keep;
+    while(duplicates.has(root))root=duplicates.get(root);
+    if(root!==keep)duplicates.set(dup,root);
   }
   return {duplicates,renderedCache};
 }

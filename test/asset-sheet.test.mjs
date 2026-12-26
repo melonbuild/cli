@@ -242,3 +242,22 @@ test('localizeImages inherits semantic filename when larger proportional duplica
     await rm(dir,{recursive:true,force:true});
   }
 });
+
+test('findProportionalSvgDuplicates merges byte-identical inner SVGs differing only by <=1px viewBox rounding margin while rejecting small-icon shifts',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'mb-vb-round-'));
+  try {
+    const tri87=join(dir,'infocard-078a.svg'),tri86=join(dir,'infocard-180a.svg');
+    const path='<path d="M0 43V0L43 43 0 86V43Z" fill="#F5F6F9"/>';
+    await writeFile(tri87,`<svg width="43" height="87" viewBox="0 0 43 87" fill="none" xmlns="http://www.w3.org/2000/svg">\n${path}\n</svg>`);
+    await writeFile(tri86,`<svg width="43" height="86" viewBox="0 0 43 86" fill="none" xmlns="http://www.w3.org/2000/svg">\n${path}\n</svg>`);
+    // Small 16x16 vs 16x17 has aspect ratio diff 0.058 > 0.02 and must NOT merge
+    const small16=join(dir,'dot-aaaa.svg'),small17=join(dir,'dot-bbbb.svg');
+    await writeFile(small16,'<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6" fill="#333"/></svg>');
+    await writeFile(small17,'<svg width="16" height="17" viewBox="0 0 16 17" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6" fill="#333"/></svg>');
+    const res=await findProportionalSvgDuplicates([tri87,tri86,small16,small17]);
+    assert.equal(res.duplicates.size,1);
+    assert.equal(res.duplicates.get(tri87),tri86,'keeps tighter 43x86 box without spurious 1px margin');
+  } finally {
+    await rm(dir,{recursive:true,force:true});
+  }
+});
