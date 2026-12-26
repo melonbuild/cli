@@ -116,11 +116,17 @@ export function repairSvg(text) {
   return changed?out+text.slice(last):text;
 }
 // Readable, stable file names: the Figma layer that shows the image, plus part of the URL digest.
-const GENERIC=/^(Frame|Group|Rectangle|Vector|Ellipse|Line|Union|Subtract|image|Mask group|形状|形状结合|蒙版|编组|路径|矩形|椭圆)[\s\d]*$/i;
+// Strictly anchored full-name match for official Figma/Sketch default layer names only;
+// semantic icon names like "Copy", "Star", "Arrow", or "Line" are never treated as generic.
+const GENERIC_BASE='(?:Frame|Group|Section|Slice|Rectangle|Ellipse|Oval|Polygon|Vector|Path|Shape|Combined\\s+Shape|Union|Subtract|Intersect|Exclude|Boolean|Mask(?:\\s+group)?|Image|Bitmap|画框|画板|编组|切片|矩形|椭圆形?|多边形|矢量|路径|形状(?:结合)?|布尔|蒙版组?|位图|图片)';
+const GENERIC_SUFFIX='(?:\\s*(?:\\(Stroke\\)|Copy|备份|\\d+))*';
+const NUMBERED_SHAPE='(?:Line|Star|直线|星形)(?:\\s*(?:\\(Stroke\\)|Copy|备份|\\d+))+';
+export const GENERIC=new RegExp(`^(?:${GENERIC_BASE}${GENERIC_SUFFIX}|${NUMBERED_SHAPE})$`,'i');
 export function slugName(name) {
   const parts=String(name??'').split('/').map(part=>part.trim()).filter(Boolean);
   for(const part of [parts.at(-1),...parts.slice(0,-1).reverse()]) {
-    const clean=(part??'').toLowerCase().replace(/\b(frame|group|vector|rectangle|union|subtract|mask|layer)\b/g,' ').replace(/\b\d+\b/g,' ');
+    if(!part||GENERIC.test(part))continue;
+    const clean=part.toLowerCase().replace(/\b(frame|group|vector|rectangle|union|subtract|mask|layer)\b/g,' ').replace(/\b\d+\b/g,' ');
     if(/[\u4e00-\u9fff]/.test(clean)){const cjk=clean.replace(/[^a-z0-9\u4e00-\u9fff]+/g,'-').replace(/^[-\d]+|-+$/g,'');if(cjk)return cjk.slice(0,24);}
     const ascii=clean.replace(/[^a-z0-9]+/g,'-').replace(/^[-\d]+|-+$/g,'');if(ascii.length>=2)return ascii.slice(0,40);
   }

@@ -4,7 +4,7 @@ import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {optimizeSvg,normalizeSvgIds} from '../src/svg-optimize.mjs';
-import {localizeImages} from '../src/assets.mjs';
+import {localizeImages,GENERIC,slugName} from '../src/assets.mjs';
 import {packAssetSheets} from '../src/asset-sheet.mjs';
 import {decodePng,encodePng} from '../src/png-crop.mjs';
 
@@ -169,4 +169,18 @@ test('dedup prefers non-fallback filename over icon-image-<hash> when SHA-256 or
   } finally {
     await rm(dir,{recursive:true,force:true});
   }
+});
+
+test('GENERIC and slugName filter official Figma/Sketch defaults without harming real icon names like Copy or Star',()=>{
+  for(const def of ['Rectangle 1','Union (Stroke)','路径 (Stroke)','Rectangle Copy 2','椭圆形','编组备份 2','Combined Shape','Oval 3','Star 1','Line 2','Polygon 4','Mask group']) {
+    assert.equal(GENERIC.test(def),true,`${def} should be treated as generic`);
+  }
+  for(const real of ['Copy','Copy 2','Copy Link','Star','Arrow','Line','Search Copy','Upload']) {
+    assert.equal(GENERIC.test(real),false,`${real} must NOT be treated as generic`);
+  }
+  assert.equal(slugName('Icons/Copy'),'copy');
+  assert.equal(slugName('Search/Union (Stroke)'),'search');
+  assert.equal(slugName('Union (Stroke)'),'image');
+  assert.equal(slugName('Star'),'star');
+  assert.equal(slugName('Star 1'),'image');
 });
