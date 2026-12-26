@@ -6,6 +6,7 @@ import {CliError,readBounded,DEFAULT_ORIGIN,WEBSITE_ORIGIN} from './api.mjs';
 import {svgHint} from './svg-hint.mjs';
 import {optimizeSvg} from './svg-optimize.mjs';
 import {createPngOptimizer} from './png.mjs';
+import {findProportionalSvgDuplicates} from './asset-sheet.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const assetKey=value=>digest(relaySource(new URL(value))??value);
 export function assetUrl(value) {
@@ -275,6 +276,7 @@ async function downloadImages(urls,names,{svgHints,imageDir,output,manifestPath,
       }catch(e){if(signal?.aborted)throw new CliError('CANCELED','图片下载已取消。');failed.push({url,code:e.code||'IMAGE_DOWNLOAD_FAILED',message:e instanceof CliError?e.message:'图片下载失败，请检查网络后重试。'});onProgress({ok:false,total:urls.length});}
     }
   };
+  let renderedCache;
   try{
     const outcomes=await Promise.allSettled(Array.from({length:Math.min(4,urls.length)},worker));const rejected=outcomes.find(r=>r.status==='rejected');if(rejected)throw rejected.reason;
     // 内容完全相同的图片（不同节点导出了同一张图）只留一份：按链接顺序取第一个，删掉本次多写的副本
@@ -288,7 +290,39 @@ async function downloadImages(urls,names,{svgHints,imageDir,output,manifestPath,
       if(written.has(duplicate))await rm(duplicate,{force:true});
       assets[id]={...entry,file:first.file};replacements.set(url,first.local);
     }
+    // 严格等比缩放的重复 SVG（同宽高比、渲染像素严格一致，仅整体尺寸不同）保留最大尺寸的一份，
+    // 并同步更新 manifest 里的 file/sha256/bytes，保证断点续传校验一致；渲染缓存供后续总览拼图复用。
+    try {
+      const uniqueFiles=[...new Set(Object.values(assets).map(e=>join(directory,e.file)))];
+      const prop=await findProportionalSvgDuplicates(uniqueFiles);
+      renderedCache=prop.renderedCache;
+      if(prop.duplicates.size) {
+        const entryByPath=new Map();
+        const localByPath=new Map();
+        for(const url of urls) {
+          const entry=assets[assetKey(url)];if(!entry)continue;
+          const p=join(directory,entry.file);
+          if(!entryByPath.has(p))entryByPath.set(p,entry);
+          if(!localByPath.has(p))localByPath.set(p,replacements.get(url));
+        }
+        for(const [dupPath,keepPath] of prop.duplicates) {
+          const keepEntry=entryByPath.get(keepPath),keepLocal=localByPath.get(keepPath);
+          if(!keepEntry||!keepLocal)continue;
+          if(written.has(dupPath))await rm(dupPath,{force:true});
+          renderedCache.delete(dupPath);
+          const dupFile=dupPath.split(sep).pop();
+          for(const url of urls) {
+            const id=assetKey(url),entry=assets[id];
+            if(!entry||entry.file!==dupFile)continue;
+            const prevLocal=replacements.get(url);
+            assets[id]={...entry,file:keepEntry.file,sha256:keepEntry.sha256,bytes:keepEntry.bytes};
+            replacements.set(url,keepLocal);
+            if(svgHints&&prevLocal&&!svgHints.has(keepLocal)&&svgHints.has(prevLocal))svgHints.set(keepLocal,svgHints.get(prevLocal));
+          }
+        }
+      }
+    }catch{}
   }
   finally{await png.close();await atomicWrite(manifestPath,JSON.stringify({version:1,assets:{...previous,...assets},failed},null,2)+'\n',{overwrite:true,privateFile:true});}
-  return {replacements,total:urls.length,downloaded:replacements.size,failed,manifestPath,assets};
+  return {replacements,total:urls.length,downloaded:replacements.size,failed,manifestPath,assets,renderedCache};
 }

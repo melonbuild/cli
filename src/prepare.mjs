@@ -327,7 +327,7 @@ export async function prepareDesign({
       localized = result.ast;
       const localFiles = [...new Set(Object.values(result.assets).map(a=>join(assets,a.file)))];
       if (localFiles.length >= 3) {
-        try { assetSheetResult = await packAssetSheets(localFiles, output); } catch {}
+        try { assetSheetResult = await packAssetSheets(localFiles, output, {renderedCache: result.renderedCache}); } catch {}
       }
       if (result.failed.length) {
         problems.push(new CliError('ASSETS_INCOMPLETE', '有 '+result.failed.length+' 张素材未下载，详情见 '+manifestPath+'。'));

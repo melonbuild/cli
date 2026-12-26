@@ -110,16 +110,127 @@ function compositeRgba(dstRgb,dw,dh,dx,dy,rgba,sw,sh) {
   }
 }
 
+async function renderFileItem(fp,iconMax) {
+  const name=basename(fp);
+  const ext=extname(fp).toLowerCase();
+  if(ext!=='.svg'&&!Object.hasOwn(RASTER_MIME,ext))return null;
+  let svgStr,origDim=null;
+  if(ext==='.svg') {
+    svgStr=await readFile(fp,'utf8');
+    origDim=svgDimensions(svgStr);
+  }else {
+    const buf=await readFile(fp);
+    origDim=ext==='.png'?pngDimensions(buf):(ext==='.jpg'||ext==='.jpeg')?jpegDimensions(buf):null;
+    svgStr=`<svg xmlns="http://www.w3.org/2000/svg" width="${iconMax}" height="${iconMax}" viewBox="0 0 ${iconMax} ${iconMax}"><image href="data:${RASTER_MIME[ext]};base64,${buf.toString('base64')}" width="${iconMax}" height="${iconMax}" preserveAspectRatio="xMidYMid meet"/></svg>`;
+  }
+  const {w,h,rgba}=renderSvgFit(svgStr,iconMax);
+  return {fp,name,ext,origDim,w,h,rgba};
+}
+
+function sameProportionalSvg(a,b) {
+  if(!a.origDim||!b.origDim||!a.origDim.w||!a.origDim.h||!b.origDim.w||!b.origDim.h)return false;
+  if(a.w!==b.w||a.h!==b.h)return false;
+  const arA=a.origDim.w/a.origDim.h,arB=b.origDim.w/b.origDim.h;
+  if(Math.abs(arA-arB)>0.02)return false;
+  const pa=a.rgba,pb=b.rgba;
+  const totalPx=pa.length/4;
+  let diffSum=0,inkPx=0,highDiffPx=0;
+  let rA=0,gA=0,bA=0,aA=0,rB=0,gB=0,bB=0,aB=0;
+  for(let i=0;i<pa.length;i+=4) {
+    const aa=pa[i+3]/255,ab=pb[i+3]/255;
+    const isInk=aa>0.05||ab>0.05;
+    const dr=Math.abs(pa[i]*aa-pb[i]*ab);
+    const dg=Math.abs(pa[i+1]*aa-pb[i+1]*ab);
+    const db=Math.abs(pa[i+2]*aa-pb[i+2]*ab);
+    const da=Math.abs(pa[i+3]-pb[i+3]);
+    const d=Math.max(dr,dg,db,da);
+    diffSum+=d;
+    if(isInk) {
+      inkPx++;
+      if(d>24)highDiffPx++;
+      rA+=pa[i]*aa;gA+=pa[i+1]*aa;bA+=pa[i+2]*aa;aA+=pa[i+3];
+      rB+=pb[i]*ab;gB+=pb[i+1]*ab;bB+=pb[i+2]*ab;aB+=pb[i+3];
+    }
+  }
+  if(!inkPx)return false;
+  if(diffSum/totalPx>=1.5)return false;
+  if(diffSum/inkPx>=10)return false;
+  if(highDiffPx/inkPx>=0.06)return false;
+  if(Math.abs(aA-aB)/inkPx>=6)return false;
+  const normA=aA/255,normB=aB/255;
+  if(normA>1&&normB>1) {
+    if(Math.max(Math.abs(rA/normA-rB/normB),Math.abs(gA/normA-gB/normB),Math.abs(bA/normA-bB/normB))>=4)return false;
+  }
+  return true;
+}
+
+/**
+ * 对已落盘的 SVG 做严格等比视觉去重（仅合并同宽高比、渲染像素严格一致的等比缩放副本）。
+ * 规则：保留最大边尺寸更大的一份（尺寸相同时按原顺序留第一个），并返回渲染缓存供 packAssetSheets 复用。
+ *
+ * @param {string[]} files 本地文件路径列表（按确定性顺序）
+ * @returns {Promise<{duplicates:Map<string,string>,renderedCache:Map<string,object>}>}
+ */
+export async function findProportionalSvgDuplicates(files) {
+  const svgs=[...new Set(files)].filter(f=>extname(f).toLowerCase()==='.svg');
+  const duplicates=new Map();
+  const renderedCache=new Map();
+  if(svgs.length<2)return {duplicates,renderedCache};
+
+  await ensureWasm();
+  const ICON_MAX=64;
+  const items=[];
+  for(const fp of svgs) {
+    try {
+      const it=await renderFileItem(fp,ICON_MAX);
+      if(it){renderedCache.set(fp,it);items.push(it);}
+    }catch{}
+  }
+
+  // 按宽高比分桶，避免全量 O(N^2) 比对
+  const buckets=new Map();
+  for(const it of items) {
+    if(!it.origDim?.w||!it.origDim?.h)continue;
+    const key=`${it.w}x${it.h}`;
+    const list=buckets.get(key)??[];
+    list.push(it);
+    buckets.set(key,list);
+  }
+
+  for(const list of buckets.values()) {
+    if(list.length<2)continue;
+    const clusters=[];
+    for(const it of list) {
+      const hit=clusters.find(c=>sameProportionalSvg(c[0],it));
+      if(hit)hit.push(it);else clusters.push([it]);
+    }
+    for(const cluster of clusters) {
+      if(cluster.length<2)continue;
+      // 保留最大边尺寸更大的一份；同尺寸按原始顺序留第一个
+      let keeper=cluster[0];
+      let bestMax=Math.max(keeper.origDim.w,keeper.origDim.h);
+      for(let i=1;i<cluster.length;i++) {
+        const curMax=Math.max(cluster[i].origDim.w,cluster[i].origDim.h);
+        if(curMax>bestMax){keeper=cluster[i];bestMax=curMax;}
+      }
+      for(const it of cluster) {
+        if(it.fp!==keeper.fp)duplicates.set(it.fp,keeper.fp);
+      }
+    }
+  }
+  return {duplicates,renderedCache};
+}
+
 /**
  * 将本地导出的 SVG/位图素材拼版为 <=1568px 的资产总览图（中性蓝灰底，黑白与彩色图标均清晰可读），
  * 并写出 UTF-8 编号索引表（assets-sheet.txt）。
  *
  * @param {string[]} files 绝对或相对路径列表
  * @param {string} outDir 输出目录
- * @param {{prefix?:string,maxPerSheet?:number}} [options]
+ * @param {{prefix?:string,maxPerSheet?:number,renderedCache?:Map<string,object>}} [options]
  * @returns {Promise<{sheets:string[],indexFile:string|null,count:number}>}
  */
-export async function packAssetSheets(files,outDir,{prefix='assets-sheet',maxPerSheet=120}={}) {
+export async function packAssetSheets(files,outDir,{prefix='assets-sheet',maxPerSheet=120,renderedCache}={}) {
   const unique=[...new Set(files)].sort((a,b)=>basename(a).localeCompare(basename(b)));
   const supported=unique.filter(f=>{
     const ext=extname(f).toLowerCase();
@@ -127,28 +238,21 @@ export async function packAssetSheets(files,outDir,{prefix='assets-sheet',maxPer
   });
   if(!supported.length)return {sheets:[],indexFile:null,count:0};
 
-  await ensureWasm();
   const ICON_MAX=64;
   const items=[];
+  let needWasm=false;
+  for(const fp of supported)if(!renderedCache?.has(fp)){needWasm=true;break;}
+  if(needWasm)await ensureWasm();
 
   for(const fp of supported) {
-    const name=basename(fp);
-    const ext=extname(fp).toLowerCase();
     try {
-      let svgStr,origDim=null;
-      if(ext==='.svg') {
-        svgStr=await readFile(fp,'utf8');
-        origDim=svgDimensions(svgStr);
-      }else {
-        const buf=await readFile(fp);
-        origDim=ext==='.png'?pngDimensions(buf):(ext==='.jpg'||ext==='.jpeg')?jpegDimensions(buf):null;
-        svgStr=`<svg xmlns="http://www.w3.org/2000/svg" width="${ICON_MAX}" height="${ICON_MAX}" viewBox="0 0 ${ICON_MAX} ${ICON_MAX}"><image href="data:${RASTER_MIME[ext]};base64,${buf.toString('base64')}" width="${ICON_MAX}" height="${ICON_MAX}" preserveAspectRatio="xMidYMid meet"/></svg>`;
-      }
-      const {w,h,rgba}=renderSvgFit(svgStr,ICON_MAX);
+      const cached=renderedCache?.get(fp);
+      const base=cached??await renderFileItem(fp,ICON_MAX);
+      if(!base)continue;
       const idx=items.length+1;
-      const hashM=name.match(/-([0-9a-f]{4,8})\.[^.]+$/i);
+      const hashM=base.name.match(/-([0-9a-f]{4,8})\.[^.]+$/i);
       const shortTag=`#${idx}`+(hashM?` ${hashM[1].toLowerCase()}`:'');
-      items.push({idx,name,shortTag,origDim,w,h,rgba});
+      items.push({...base,idx,shortTag});
     }catch{}
   }
 

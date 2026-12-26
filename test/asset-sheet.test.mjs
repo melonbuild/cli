@@ -86,3 +86,55 @@ test('packAssetSheets renders SVGs and PNGs into <=1568px neutral sheet with ind
     await rm(dir,{recursive:true,force:true});
   }
 });
+
+test('localizeImages deduplicates strictly proportional SVGs, keeps larger file, preserves distinct colors/opacities, and resumes from cache',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'mb-prop-dedup-'));
+  try {
+    const imgDir=join(dir,'assets');
+    const manifest=join(dir,'manifest.json');
+    const u14='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/star14';
+    const u20='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/star20';
+    const uRed='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/star20red';
+    const uFade='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/star20fade';
+    const star=(size,fill,op=1)=>{
+      const s=size/20;
+      const pt=(x,y)=>`${(x*s).toFixed(2)} ${(y*s).toFixed(2)}`;
+      return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg"><path d="M${pt(10,2)}L${pt(18,10)}L${pt(10,18)}L${pt(2,10)}Z" fill="${fill}" fill-opacity="${op}"/></svg>`;
+    };
+    const bodies=new Map([
+      [u14,star(14,'#040F24',0.65)],
+      [u20,star(20,'#040F24',0.65)],
+      [uRed,star(20,'#FF5169',0.65)],
+      [uFade,star(20,'#040F24',0.45)],
+    ]);
+    let hits=0;
+    const fetchImpl=async(url)=>{
+      hits++;
+      return new Response(bodies.get(String(url)),{status:200,headers:{'content-type':'image/svg+xml'}});
+    };
+    const ast={
+      fileKey:'FILE123',templates:{},globalStyles:{},
+      nodes:[
+        {id:'1:1',tag:'SVG',name:'star-small',src:u14},
+        {id:'1:2',tag:'SVG',name:'star-big',src:u20},
+        {id:'1:3',tag:'SVG',name:'star-red',src:uRed},
+        {id:'1:4',tag:'SVG',name:'star-fade',src:uFade},
+      ]
+    };
+    const res1=await localizeImages(ast,{imageDir:imgDir,output:join(dir,'design.json'),manifestPath:manifest,fetchImpl});
+    assert.equal(hits,4);
+    const files=(await readdir(imgDir)).filter(f=>f.endsWith('.svg'));
+    assert.equal(files.length,3,'14px and 20px proportional SVGs should merge while red and 0.45-opacity stay distinct');
+    assert.equal(res1.ast.nodes[0].src,res1.ast.nodes[1].src);
+    assert.match(res1.ast.nodes[0].src,/star-big/,'should keep the larger 20x20 SVG');
+    assert.notEqual(res1.ast.nodes[1].src,res1.ast.nodes[2].src,'different color must not merge');
+    assert.notEqual(res1.ast.nodes[1].src,res1.ast.nodes[3].src,'different opacity must not merge');
+
+    // Second run must resume cleanly from manifest with 0 network fetches!
+    const res2=await localizeImages(ast,{imageDir:imgDir,output:join(dir,'design.json'),manifestPath:manifest,fetchImpl});
+    assert.equal(hits,4,'resume run must hit cache for merged entry with synced sha256');
+    assert.equal(res2.ast.nodes[0].src,res2.ast.nodes[1].src);
+  } finally {
+    await rm(dir,{recursive:true,force:true});
+  }
+});
