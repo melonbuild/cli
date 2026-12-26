@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {mkdir,readFile,rm,lstat} from 'node:fs/promises';
+import {mkdir,readFile,rename,rm,lstat} from 'node:fs/promises';
 import {resolve,relative,dirname,join,sep} from 'node:path';
 import {atomicWrite} from './storage.mjs';
 import {CliError,readBounded,DEFAULT_ORIGIN,WEBSITE_ORIGIN} from './api.mjs';
@@ -323,19 +323,55 @@ async function downloadImages(urls,names,{svgHints,imageDir,output,manifestPath,
           if(!entryByPath.has(p))entryByPath.set(p,entry);
           if(!localByPath.has(p))localByPath.set(p,replacements.get(url));
         }
+        const dupGroups=new Map();
         for(const [dupPath,keepPath] of prop.duplicates) {
-          const keepEntry=entryByPath.get(keepPath),keepLocal=localByPath.get(keepPath);
+          const list=dupGroups.get(keepPath)??[];
+          list.push(dupPath);
+          dupGroups.set(keepPath,list);
+        }
+        for(const [keepPath,dupPaths] of dupGroups) {
+          let keepEntry=entryByPath.get(keepPath),keepLocal=localByPath.get(keepPath);
           if(!keepEntry||!keepLocal)continue;
-          if(written.has(dupPath))await rm(dupPath,{force:true});
-          renderedCache.delete(dupPath);
-          const dupFile=dupPath.split(sep).pop();
-          for(const url of urls) {
-            const id=assetKey(url),entry=assets[id];
-            if(!entry||entry.file!==dupFile)continue;
-            const prevLocal=replacements.get(url);
-            assets[id]={...entry,file:keepEntry.file,sha256:keepEntry.sha256,bytes:keepEntry.bytes};
-            replacements.set(url,keepLocal);
-            if(svgHints&&prevLocal&&!svgHints.has(keepLocal)&&svgHints.has(prevLocal))svgHints.set(keepLocal,svgHints.get(prevLocal));
+          let keepFile=keepEntry.file;
+          // 跨尺寸合并保留最大尺寸的 SVG 内容；若最大尺寸那份是兜底占位名而同组存在语义名，则继承语义名（保留原哈希后缀防冲突）
+          if(isFallbackAssetFile(keepFile)&&written.has(keepPath)) {
+            const semanticDup=dupPaths.map(p=>p.split(sep).pop()).find(f=>!isFallbackAssetFile(f));
+            const suffix=keepFile.match(/(-[0-9a-f]{4}\.svg)$/i)?.[1];
+            const stem=semanticDup?.replace(/-[0-9a-f]{4}\.svg$/i,'');
+            if(stem&&suffix&&stem+suffix!==keepFile) {
+              const betterFile=stem+suffix,betterPath=join(directory,betterFile);
+              if(!(await lstat(betterPath).catch(()=>null))) {
+                await rename(keepPath,betterPath);
+                written.delete(keepPath);written.add(betterPath);
+                const cached=renderedCache.get(keepPath);
+                if(cached){renderedCache.delete(keepPath);renderedCache.set(betterPath,{...cached,fp:betterPath,name:betterFile});}
+                const nextLocal=relative(base,betterPath).split(sep).join('/');
+                const betterLocal=nextLocal.startsWith('.')?nextLocal:'./'+nextLocal;
+                for(const url of urls) {
+                  const id=assetKey(url),entry=assets[id];
+                  if(!entry||entry.file!==keepFile)continue;
+                  assets[id]={...entry,file:betterFile};
+                  replacements.set(url,betterLocal);
+                }
+                if(svgHints&&svgHints.has(keepLocal)){svgHints.set(betterLocal,svgHints.get(keepLocal));svgHints.delete(keepLocal);}
+                keepEntry={...keepEntry,file:betterFile};
+                keepFile=betterFile;
+                keepLocal=betterLocal;
+              }
+            }
+          }
+          for(const dupPath of dupPaths) {
+            if(written.has(dupPath))await rm(dupPath,{force:true});
+            renderedCache.delete(dupPath);
+            const dupFile=dupPath.split(sep).pop();
+            for(const url of urls) {
+              const id=assetKey(url),entry=assets[id];
+              if(!entry||entry.file!==dupFile)continue;
+              const prevLocal=replacements.get(url);
+              assets[id]={...entry,file:keepFile,sha256:keepEntry.sha256,bytes:keepEntry.bytes};
+              replacements.set(url,keepLocal);
+              if(svgHints&&prevLocal&&!svgHints.has(keepLocal)&&svgHints.has(prevLocal))svgHints.set(keepLocal,svgHints.get(prevLocal));
+            }
           }
         }
       }

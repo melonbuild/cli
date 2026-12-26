@@ -127,23 +127,34 @@ async function renderFileItem(fp,iconMax) {
   return {fp,name,ext,origDim,w,h,rgba};
 }
 
+// 视觉去重仅对图标/小图形生效（<=128px 时 64px 渲染最多 2x 降采样，细节不失真）；
+// 超大插画/卡片只走无损 SHA-256 去重，避免微弱文字或角标差异在降采样时被抹平。
+const MAX_PROP_SVG_SIDE=128;
+
 function sameProportionalSvg(a,b) {
   if(!a.origDim||!b.origDim||!a.origDim.w||!a.origDim.h||!b.origDim.w||!b.origDim.h)return false;
   if(a.w!==b.w||a.h!==b.h)return false;
   const arA=a.origDim.w/a.origDim.h,arB=b.origDim.w/b.origDim.h;
   if(Math.abs(arA-arB)>0.02)return false;
   const pa=a.rgba,pb=b.rgba;
+  let maxA=0,maxB=0;
+  for(let i=3;i<pa.length;i+=4){if(pa[i]>maxA)maxA=pa[i];if(pb[i]>maxB)maxB=pb[i];}
+  const maxAlpha=Math.max(maxA,maxB);
+  if(!maxAlpha||Math.abs(maxA-maxB)>=10)return false;
+  // 按自身最大不透明度归一化像素差，避免低透明度浅灰图标（如 opacity 0.1~0.4）差值被压缩而误合并
+  const scale=255/maxAlpha;
+  const inkMin=Math.max(2,Math.round(maxAlpha*0.05));
   const totalPx=pa.length/4;
   let diffSum=0,inkPx=0,highDiffPx=0;
   let rA=0,gA=0,bA=0,aA=0,rB=0,gB=0,bB=0,aB=0;
   for(let i=0;i<pa.length;i+=4) {
     const aa=pa[i+3]/255,ab=pb[i+3]/255;
-    const isInk=aa>0.05||ab>0.05;
+    const isInk=pa[i+3]>inkMin||pb[i+3]>inkMin;
     const dr=Math.abs(pa[i]*aa-pb[i]*ab);
     const dg=Math.abs(pa[i+1]*aa-pb[i+1]*ab);
     const db=Math.abs(pa[i+2]*aa-pb[i+2]*ab);
     const da=Math.abs(pa[i+3]-pb[i+3]);
-    const d=Math.max(dr,dg,db,da);
+    const d=Math.max(dr,dg,db,da)*scale;
     diffSum+=d;
     if(isInk) {
       inkPx++;
@@ -156,7 +167,7 @@ function sameProportionalSvg(a,b) {
   if(diffSum/totalPx>=1.5)return false;
   if(diffSum/inkPx>=10)return false;
   if(highDiffPx/inkPx>=0.06)return false;
-  if(Math.abs(aA-aB)/inkPx>=6)return false;
+  if(Math.abs(aA-aB)/inkPx*scale>=6)return false;
   const normA=aA/255,normB=aB/255;
   if(normA>1&&normB>1) {
     if(Math.max(Math.abs(rA/normA-rB/normB),Math.abs(gA/normA-gB/normB),Math.abs(bA/normA-bB/normB))>=4)return false;
@@ -165,8 +176,8 @@ function sameProportionalSvg(a,b) {
 }
 
 /**
- * 对已落盘的 SVG 做严格等比视觉去重（仅合并同宽高比、渲染像素严格一致的等比缩放副本）。
- * 规则：保留最大边尺寸更大的一份（尺寸相同时按原顺序留第一个），并返回渲染缓存供 packAssetSheets 复用。
+ * 对已落盘的图标类 SVG（<=128px）做严格等比视觉去重（仅合并同宽高比、渲染像素严格一致的等比缩放副本）。
+ * 规则：保留最大边尺寸更大的一份（尺寸相同时优先非兜底名），并返回全部 SVG 的渲染缓存供 packAssetSheets 复用。
  *
  * @param {string[]} files 本地文件路径列表（按确定性顺序）
  * @returns {Promise<{duplicates:Map<string,string>,renderedCache:Map<string,object>}>}
@@ -187,10 +198,11 @@ export async function findProportionalSvgDuplicates(files) {
     }catch{}
   }
 
-  // 按宽高比分桶，避免全量 O(N^2) 比对
+  // 按宽高比分桶，避免全量 O(N^2) 比对；超大 SVG 仅进渲染缓存、不参与降采样视觉去重
   const buckets=new Map();
   for(const it of items) {
     if(!it.origDim?.w||!it.origDim?.h)continue;
+    if(Math.max(it.origDim.w,it.origDim.h)>MAX_PROP_SVG_SIDE)continue;
     const key=`${it.w}x${it.h}`;
     const list=buckets.get(key)??[];
     list.push(it);

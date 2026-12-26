@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {optimizeSvg,normalizeSvgIds} from '../src/svg-optimize.mjs';
 import {localizeImages,GENERIC,slugName} from '../src/assets.mjs';
-import {packAssetSheets} from '../src/asset-sheet.mjs';
+import {packAssetSheets,findProportionalSvgDuplicates} from '../src/asset-sheet.mjs';
 import {decodePng,encodePng} from '../src/png-crop.mjs';
 
 test('normalizeSvgIds normalizes Figma node-ID defs with content-hashed prefix so identical SVGs dedup without cross-SVG DOM collisions',()=>{
@@ -183,4 +183,62 @@ test('GENERIC and slugName filter official Figma/Sketch defaults without harming
   assert.equal(slugName('Union (Stroke)'),'image');
   assert.equal(slugName('Star'),'star');
   assert.equal(slugName('Star 1'),'image');
+});
+
+test('normalizeSvgIds normalizes bgblur clip paths and filter effect result/in2 names',()=>{
+  const mk=(nid)=>`<svg width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg"><foreignObject width="200" height="200"><div style="clip-path:url(#bgblur_0_${nid}_clip_path)"></div></foreignObject><g filter="url(#filter0_d_${nid})"><rect width="200" height="200" fill="#999"/></g><defs><filter id="filter0_d_${nid}"><feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_${nid}"/><feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_${nid}" result="shape"/></filter><clipPath id="bgblur_0_${nid}_clip_path"><rect width="200" height="200"/></clipPath></defs></svg>`;
+  assert.equal(normalizeSvgIds(mk('2143_17512')),normalizeSvgIds(mk('2143_17871')));
+});
+
+test('findProportionalSvgDuplicates skips large illustrations (>128px) and prevents low-opacity false merges',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'mb-prop-guard-'));
+  try {
+    // 1) Large 576x604 SVGs differing only in a tiny badge must NOT be merged visually
+    const bigA=join(dir,'card-aaaa.svg'),bigB=join(dir,'card-bbbb.svg');
+    await writeFile(bigA,'<svg width="576" height="604" viewBox="0 0 576 604" xmlns="http://www.w3.org/2000/svg"><rect width="576" height="604" fill="#eee"/><rect x="500" y="20" width="8" height="8" fill="#f00"/></svg>');
+    await writeFile(bigB,'<svg width="576" height="604" viewBox="0 0 576 604" xmlns="http://www.w3.org/2000/svg"><rect width="576" height="604" fill="#eee"/></svg>');
+    // 2) Low-opacity (0.1) circle-plus vs circle-minus must NOT merge after max-alpha normalization
+    const lowPlus=join(dir,'plus-1111.svg'),lowMinus=join(dir,'minus-2222.svg');
+    await writeFile(lowPlus,'<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="8" stroke="#000" stroke-opacity="0.1" stroke-width="2"/><path d="M6 10H14M10 6V14" stroke="#000" stroke-opacity="0.1" stroke-width="2"/></svg>');
+    await writeFile(lowMinus,'<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="8" stroke="#000" stroke-opacity="0.1" stroke-width="2"/><path d="M6 10H14" stroke="#000" stroke-opacity="0.1" stroke-width="2"/></svg>');
+    const res=await findProportionalSvgDuplicates([bigA,bigB,lowPlus,lowMinus]);
+    assert.equal(res.duplicates.size,0);
+    assert.equal(res.renderedCache.size,4,'all SVGs including >128px remain cached for sheet rendering');
+  } finally {
+    await rm(dir,{recursive:true,force:true});
+  }
+});
+
+test('localizeImages inherits semantic filename when larger proportional duplicate had a fallback name',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'mb-prop-rename-'));
+  try {
+    const svg16='<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M4 6L8 10L12 6" stroke="#333" stroke-width="2" fill="none"/></svg>';
+    const svg12='<svg width="12" height="12" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M3 4.5L6 7.5L9 4.5" stroke="#333" stroke-width="1.5" fill="none"/></svg>';
+    const urlBig='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/big-fallback-16';
+    const urlSmall='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/small-semantic-12';
+    const fetchImpl=async(url)=>{
+      const body=String(url)===urlBig?svg16:svg12;
+      return new Response(body,{status:200,headers:{'content-type':'image/svg+xml'}});
+    };
+    const ast={
+      nodes:[
+        {id:'1:1',name:'Frame 1',tag:'IMAGE-SVG',src:urlBig},
+        {id:'1:2',name:'chevron-downward',tag:'IMAGE-SVG',src:urlSmall},
+      ],
+      templates:{},globalStyles:{},
+    };
+    const imageDir=join(dir,'assets'),output=join(dir,'design.json'),manifestPath=join(dir,'manifest.json');
+    const res=await localizeImages(ast,{imageDir,output,manifestPath,fetchImpl});
+    const files=(await readdir(imageDir)).filter(f=>f.endsWith('.svg'));
+    assert.equal(files.length,1);
+    assert.match(files[0],/^icon-chevron-downward-[0-9a-f]{4}\.svg$/);
+    const saved=await readFile(join(imageDir,files[0]),'utf8');
+    assert.match(saved,/width="16"/,'keeps largest SVG content while inheriting semantic filename');
+    assert.equal(res.ast.nodes[0].src,res.ast.nodes[1].src);
+    const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+    const mFiles=new Set(Object.values(manifest.assets).map(a=>a.file));
+    assert.deepEqual([...mFiles],[files[0]]);
+  } finally {
+    await rm(dir,{recursive:true,force:true});
+  }
 });

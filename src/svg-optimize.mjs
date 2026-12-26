@@ -50,16 +50,32 @@ function rootViewBoxScale(svg) {
   return Math.max(Math.abs(parts[2]),Math.abs(parts[3]));
 }
 
-const FIGMA_DEF_ID_RE=/^(?:clip|paint|filter|mask|pattern|image)\d+_[a-zA-Z0-9_]+$/;
+const FIGMA_DEF_ID_RE=/^(?:clip|paint|filter|mask|pattern|image|bgblur_?)\d+_[a-zA-Z0-9_]+$/;
+const FIGMA_EFFECT_RE=/^effect\d+_[a-zA-Z0-9_]+$/;
 const ID_ATTR_RE=/\bid=(?:"([^"]+)"|'([^']+)')/g;
+const EFFECT_ATTR_RE=/\b(result|in|in2)=(?:"([^"]+)"|'([^']+)')/g;
 
 /**
- * Deterministically normalize Figma-generated internal `<defs>` IDs (which embed
- * per-node suffixes like `clip0_979_161251` or `paint0_linear_715_329194`) so
- * visually identical same-dimension SVGs hash to the same SHA-256 and deduplicate.
+ * Deterministically normalize Figma-generated internal `<defs>` IDs (e.g.
+ * `clip0_979_161251`, `bgblur_0_2143_17512_clip_path`) and filter primitive
+ * `result`/`in`/`in2` names (`effect1_dropShadow_2143_17512`) so visually
+ * identical same-dimension SVGs hash to the same SHA-256 and deduplicate.
  */
 export function normalizeSvgIds(text) {
-  if(typeof text!=='string'||!text.includes('id='))return text;
+  if(typeof text!=='string')return text;
+  // Normalize node-ID-suffixed SVG filter primitive graph names first (scoped per <filter>)
+  if(text.includes('effect')) {
+    const effectMap=new Map();
+    text=text.replace(EFFECT_ATTR_RE,(whole,attr,dq,sq)=>{
+      const val=dq??sq;
+      if(!FIGMA_EFFECT_RE.test(val))return whole;
+      let next=effectMap.get(val);
+      if(!next){next=`effect_${effectMap.size}`;effectMap.set(val,next);}
+      const quote=dq!==undefined?'"':"'";
+      return `${attr}=${quote}${next}${quote}`;
+    });
+  }
+  if(!text.includes('id='))return text;
   const oldIds=[];
   const seen=new Set();
   const used=new Set();
@@ -73,9 +89,9 @@ export function normalizeSvgIds(text) {
   if(!oldIds.length)return text;
   const escaped=[...oldIds].sort((a,b)=>b.length-a.length).map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|');
   const refRe=new RegExp(`(\\bid=(?:"|')|url\\(\\s*(?:"|')?#|\\b(?:xlink:)?href=(?:"|')#)(${escaped})(?=["')\\s])`,'g');
-  // 1) Compute deterministic content hash independent of Figma node-ID suffixes so
-  //    identical SVGs produce the exact same prefix while distinct SVGs never collide
-  //    when inlined into the same HTML document.
+  // Compute deterministic content hash independent of Figma node-ID suffixes so
+  // identical SVGs produce the exact same prefix while distinct SVGs never collide
+  // when inlined into the same HTML document.
   const canonicalMap=new Map(oldIds.map((id,i)=>[id,`__mb_${i}__`]));
   const canonical=text.replace(refRe,(_,prefix,id)=>prefix+canonicalMap.get(id));
   const tag=createHash('sha256').update(canonical).digest('hex').slice(0,6);
