@@ -138,3 +138,35 @@ test('localizeImages deduplicates strictly proportional SVGs, keeps larger file,
     await rm(dir,{recursive:true,force:true});
   }
 });
+
+test('dedup prefers non-fallback filename over icon-image-<hash> when SHA-256 or same-size visual SVGs match',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'mb-name-pref-'));
+  try {
+    const imgDir=join(dir,'assets');
+    const uGeneric='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/gen1';
+    const uNamed='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/named1';
+    const uClip='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/clip1';
+    const uClipNamed='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/clipnamed1';
+    const plain='<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6" fill="#1677ff"/></svg>';
+    const wrapped='<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><g clip-path="url(#clip0_1_2)"><circle cx="8" cy="8" r="6" fill="#ff5169"/></g><defs><clipPath id="clip0_1_2"><rect width="16" height="16"/></clipPath></defs></svg>';
+    const bare='<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6" fill="#ff5169"/></svg>';
+    const bodies=new Map([[uGeneric,plain],[uNamed,plain],[uClip,wrapped],[uClipNamed,bare]]);
+    const fetchImpl=async(url)=>new Response(bodies.get(String(url)),{status:200,headers:{'content-type':'image/svg+xml'}});
+    const ast={
+      fileKey:'FILE123',templates:{},globalStyles:{},
+      nodes:[
+        {id:'1:1',tag:'SVG',name:'Vector 12',src:uGeneric},
+        {id:'1:2',tag:'SVG',name:'search-button',src:uNamed},
+        {id:'1:3',tag:'SVG',name:'Group 9',src:uClip},
+        {id:'1:4',tag:'SVG',name:'alert-dot',src:uClipNamed},
+      ]
+    };
+    const res=await localizeImages(ast,{imageDir:imgDir,output:join(dir,'design.json'),fetchImpl});
+    assert.equal(res.ast.nodes[0].src,res.ast.nodes[1].src);
+    assert.match(res.ast.nodes[0].src,/search-button/,'SHA-256 dedup must keep non-fallback filename');
+    assert.equal(res.ast.nodes[2].src,res.ast.nodes[3].src);
+    assert.match(res.ast.nodes[2].src,/alert-dot/,'same-size visual dedup must keep non-fallback filename');
+  } finally {
+    await rm(dir,{recursive:true,force:true});
+  }
+});

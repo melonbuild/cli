@@ -150,6 +150,9 @@ export function imageNames(ast) {
   for(const [key,value] of Object.entries(styles))for(const m of JSON.stringify(value).matchAll(/url\(\\?"?(https?:\/\/[^)"\\]+)/g))note(m[1],styleOwner[key]??'image');
   return names;
 }
+export const FALLBACK_ASSET_FILE=/^(?:icon(?:-image)?|image)-[0-9a-f]{4}\.[a-z0-9]+$/i;
+export const isFallbackAssetFile=name=>FALLBACK_ASSET_FILE.test(String(name??''));
+
 function fileName(name,id,extension) {
   const slug=slugName(name),photo=extension!=='svg';
   const base=photo||/icon|logo/.test(slug)?slug:'icon-'+slug;
@@ -279,16 +282,25 @@ async function downloadImages(urls,names,{svgHints,imageDir,output,manifestPath,
   let renderedCache;
   try{
     const outcomes=await Promise.allSettled(Array.from({length:Math.min(4,urls.length)},worker));const rejected=outcomes.find(r=>r.status==='rejected');if(rejected)throw rejected.reason;
-    // 内容完全相同的图片（不同节点导出了同一张图）只留一份：按链接顺序取第一个，删掉本次多写的副本
-    const keep=new Map();
+    // 内容完全相同的图片（不同节点导出了同一张图）只留一份：优先保留非兜底占位名（避开 icon-image-xxxx / icon-xxxx / image-xxxx），否则按首次出现顺序留第一个
+    const groups=new Map();
     for(const url of urls) {
       const id=assetKey(url),entry=assets[id];if(!entry)continue;
-      const first=keep.get(entry.sha256);
-      if(!first){keep.set(entry.sha256,{file:entry.file,local:replacements.get(url)});continue;}
-      if(first.file===entry.file)continue;
-      const duplicate=join(directory,entry.file);
-      if(written.has(duplicate))await rm(duplicate,{force:true});
-      assets[id]={...entry,file:first.file};replacements.set(url,first.local);
+      const list=groups.get(entry.sha256)??[];
+      list.push({url,id,entry});
+      groups.set(entry.sha256,list);
+    }
+    for(const list of groups.values()) {
+      if(list.length<2)continue;
+      const chosen=list.find(x=>!isFallbackAssetFile(x.entry.file))??list[0];
+      const keepLocal=replacements.get(chosen.url);
+      for(const item of list) {
+        if(item.entry.file===chosen.entry.file)continue;
+        const duplicate=join(directory,item.entry.file);
+        if(written.has(duplicate))await rm(duplicate,{force:true});
+        assets[item.id]={...item.entry,file:chosen.entry.file};
+        replacements.set(item.url,keepLocal);
+      }
     }
     // 严格等比缩放的重复 SVG（同宽高比、渲染像素严格一致，仅整体尺寸不同）保留最大尺寸的一份，
     // 并同步更新 manifest 里的 file/sha256/bytes，保证断点续传校验一致；渲染缓存供后续总览拼图复用。

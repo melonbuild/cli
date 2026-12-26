@@ -206,12 +206,15 @@ export async function findProportionalSvgDuplicates(files) {
     }
     for(const cluster of clusters) {
       if(cluster.length<2)continue;
-      // 保留最大边尺寸更大的一份；同尺寸按原始顺序留第一个
+      // 保留最大边尺寸更大的一份；同尺寸时优先保留非兜底占位名，其余按原始顺序留第一个
+      const isFallback=name=>/^(?:icon(?:-image)?|image)-[0-9a-f]{4}\.[a-z0-9]+$/i.test(name);
       let keeper=cluster[0];
       let bestMax=Math.max(keeper.origDim.w,keeper.origDim.h);
       for(let i=1;i<cluster.length;i++) {
-        const curMax=Math.max(cluster[i].origDim.w,cluster[i].origDim.h);
-        if(curMax>bestMax){keeper=cluster[i];bestMax=curMax;}
+        const cur=cluster[i],curMax=Math.max(cur.origDim.w,cur.origDim.h);
+        if(curMax>bestMax||(curMax===bestMax&&isFallback(keeper.name)&&!isFallback(cur.name))) {
+          keeper=cur;bestMax=curMax;
+        }
       }
       for(const it of cluster) {
         if(it.fp!==keeper.fp)duplicates.set(it.fp,keeper.fp);
