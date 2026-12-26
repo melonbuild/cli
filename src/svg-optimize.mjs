@@ -2,6 +2,7 @@
 // Preserves exact path topology (including packed arc flags and sign/dot separators)
 // and skips tiny/normalized coordinate systems (e.g. viewBox 0 0 1 1 or objectBoundingBox).
 
+import {createHash} from 'node:crypto';
 import svgpath from 'svgpath';
 
 const NUM_FULL=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
@@ -59,29 +60,34 @@ const ID_ATTR_RE=/\bid=(?:"([^"]+)"|'([^']+)')/g;
  */
 export function normalizeSvgIds(text) {
   if(typeof text!=='string'||!text.includes('id='))return text;
-  const mapping=new Map();
+  const oldIds=[];
+  const seen=new Set();
+  const used=new Set();
   let match;
   ID_ATTR_RE.lastIndex=0;
   while((match=ID_ATTR_RE.exec(text))!==null) {
     const id=match[1]??match[2];
-    if(!FIGMA_DEF_ID_RE.test(id)||mapping.has(id))continue;
-    mapping.set(id,'d'+mapping.size);
+    used.add(id);
+    if(FIGMA_DEF_ID_RE.test(id)&&!seen.has(id)){seen.add(id);oldIds.push(id);}
   }
-  if(!mapping.size)return text;
-  // Avoid colliding with any existing id like id="d0"
-  const used=new Set();
-  ID_ATTR_RE.lastIndex=0;
-  while((match=ID_ATTR_RE.exec(text))!==null)used.add(match[1]??match[2]);
+  if(!oldIds.length)return text;
+  const escaped=[...oldIds].sort((a,b)=>b.length-a.length).map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|');
+  const refRe=new RegExp(`(\\bid=(?:"|')|url\\(\\s*(?:"|')?#|\\b(?:xlink:)?href=(?:"|')#)(${escaped})(?=["')\\s])`,'g');
+  // 1) Compute deterministic content hash independent of Figma node-ID suffixes so
+  //    identical SVGs produce the exact same prefix while distinct SVGs never collide
+  //    when inlined into the same HTML document.
+  const canonicalMap=new Map(oldIds.map((id,i)=>[id,`__mb_${i}__`]));
+  const canonical=text.replace(refRe,(_,prefix,id)=>prefix+canonicalMap.get(id));
+  const tag=createHash('sha256').update(canonical).digest('hex').slice(0,6);
+  const finalMap=new Map();
   let seq=0;
-  for(const [oldId] of mapping) {
-    while(used.has('d'+seq))seq++;
-    const next='d'+seq++;
-    mapping.set(oldId,next);
+  for(const oldId of oldIds) {
+    let next;
+    do{next=`mb_${tag}_${seq++}`;}while(used.has(next));
+    finalMap.set(oldId,next);
     used.add(next);
   }
-  const escaped=[...mapping.keys()].sort((a,b)=>b.length-a.length).map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|');
-  const refRe=new RegExp(`(\\bid=(?:"|')|url\\(\\s*(?:"|')?#|\\b(?:xlink:)?href=(?:"|')#)(${escaped})(?=["')\\s])`,'g');
-  return text.replace(refRe,(_,prefix,id)=>prefix+mapping.get(id));
+  return text.replace(refRe,(_,prefix,id)=>prefix+finalMap.get(id));
 }
 
 export function optimizeSvg(text) {

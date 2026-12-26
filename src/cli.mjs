@@ -130,7 +130,9 @@ async function main() {
     if(positionals.length!==1)throw new CliError('INVALID_OPTIONS','用法：asset-sheet <素材目录> [--dir <输出目录>]。');
     const srcDir=resolve(positionals[0]);
     const outDir=flags.dir?resolve(flags.dir):srcDir;
-    const entries=await readdir(srcDir,{withFileTypes:true});
+    let entries;
+    try{entries=await readdir(srcDir,{withFileTypes:true});}
+    catch(e){if(e?.code==='ENOENT'||e?.code==='ENOTDIR')throw new CliError('INVALID_OPTIONS','素材目录不存在或不是目录：'+srcDir);throw e;}
     const files=entries.filter(e=>e.isFile()&&!/^assets-sheet(?:-\d+)?\.png$/i.test(e.name)).map(e=>join(srcDir,e.name));
     const res=await packAssetSheets(files,outDir);
     if(machine)console.log(JSON.stringify(res));

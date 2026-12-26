@@ -11,7 +11,6 @@ const RASTER_MIME={
   '.png':'image/png',
   '.jpg':'image/jpeg',
   '.jpeg':'image/jpeg',
-  '.webp':'image/webp',
 };
 
 let wasmReady=null;
@@ -37,8 +36,8 @@ function svgDimensions(svg) {
   const open=/<svg\b([^<>]*)>/i.exec(svg);
   if(!open)return null;
   const attrs=open[1];
-  const wM=/\bwidth\s*=\s*["']([\d.]+)/i.exec(attrs);
-  const hM=/\bheight\s*=\s*["']([\d.]+)/i.exec(attrs);
+  const wM=/\bwidth\s*=\s*["']([\d.]+)(?:px)?["']/i.exec(attrs);
+  const hM=/\bheight\s*=\s*["']([\d.]+)(?:px)?["']/i.exec(attrs);
   if(wM&&hM)return {w:Math.round(Number(wM[1])),h:Math.round(Number(hM[1]))};
   const vb=/\bviewBox\s*=\s*["']([^"']+)["']/i.exec(attrs);
   if(vb) {
@@ -46,6 +45,23 @@ function svgDimensions(svg) {
     if(p.length===4&&p.every(Number.isFinite))return {w:Math.round(p[2]),h:Math.round(p[3])};
   }
   return null;
+}
+
+function renderSvgFit(svgStr,maxSide) {
+  let resvg=new Resvg(svgStr,{fitTo:{mode:'width',value:maxSide}});
+  let img;
+  try {
+    img=resvg.render();
+    if(img.height>maxSide) {
+      img.free?.();img=null;
+      resvg.free?.();resvg=new Resvg(svgStr,{fitTo:{mode:'height',value:maxSide}});
+      img=resvg.render();
+    }
+    return {w:img.width,h:img.height,rgba:new Uint8Array(img.pixels)};
+  } finally {
+    img?.free?.();
+    resvg?.free?.();
+  }
 }
 
 function pngDimensions(buf) {
@@ -128,12 +144,11 @@ export async function packAssetSheets(files,outDir,{prefix='assets-sheet',maxPer
         origDim=ext==='.png'?pngDimensions(buf):(ext==='.jpg'||ext==='.jpeg')?jpegDimensions(buf):null;
         svgStr=`<svg xmlns="http://www.w3.org/2000/svg" width="${ICON_MAX}" height="${ICON_MAX}" viewBox="0 0 ${ICON_MAX} ${ICON_MAX}"><image href="data:${RASTER_MIME[ext]};base64,${buf.toString('base64')}" width="${ICON_MAX}" height="${ICON_MAX}" preserveAspectRatio="xMidYMid meet"/></svg>`;
       }
-      let img=new Resvg(svgStr,{fitTo:{mode:'width',value:ICON_MAX}}).render();
-      if(img.height>ICON_MAX)img=new Resvg(svgStr,{fitTo:{mode:'height',value:ICON_MAX}}).render();
+      const {w,h,rgba}=renderSvgFit(svgStr,ICON_MAX);
       const idx=items.length+1;
       const hashM=name.match(/-([0-9a-f]{4,8})\.[^.]+$/i);
       const shortTag=`#${idx}`+(hashM?` ${hashM[1].toLowerCase()}`:'');
-      items.push({idx,name,shortTag,origDim,w:img.width,h:img.height,rgba:img.pixels});
+      items.push({idx,name,shortTag,origDim,w,h,rgba});
     }catch{}
   }
 
