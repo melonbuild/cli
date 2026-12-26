@@ -8,3 +8,4 @@ await build({entryPoints:['cli','png-worker'].map(name=>fileURLToPath(new URL(`.
   bundle:true,platform:'node',target:'node20.3',format:'esm',minify:false,
   define:{MELONBUILD_VERSION:JSON.stringify(pkg.version)}});
 await copyFile(new URL('../node_modules/@jsquash/oxipng/codec/pkg/squoosh_oxipng_bg.wasm',import.meta.url),new URL('../dist/squoosh_oxipng_bg.wasm',import.meta.url));
+await copyFile(new URL('../node_modules/@resvg/resvg-wasm/index_bg.wasm',import.meta.url),new URL('../dist/resvg_bg.wasm',import.meta.url));

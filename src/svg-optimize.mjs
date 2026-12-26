@@ -49,8 +49,44 @@ function rootViewBoxScale(svg) {
   return Math.max(Math.abs(parts[2]),Math.abs(parts[3]));
 }
 
+const FIGMA_DEF_ID_RE=/^(?:clip|paint|filter|mask|pattern|image)\d+_[a-zA-Z0-9_]+$/;
+const ID_ATTR_RE=/\bid=(?:"([^"]+)"|'([^']+)')/g;
+
+/**
+ * Deterministically normalize Figma-generated internal `<defs>` IDs (which embed
+ * per-node suffixes like `clip0_979_161251` or `paint0_linear_715_329194`) so
+ * visually identical same-dimension SVGs hash to the same SHA-256 and deduplicate.
+ */
+export function normalizeSvgIds(text) {
+  if(typeof text!=='string'||!text.includes('id='))return text;
+  const mapping=new Map();
+  let match;
+  ID_ATTR_RE.lastIndex=0;
+  while((match=ID_ATTR_RE.exec(text))!==null) {
+    const id=match[1]??match[2];
+    if(!FIGMA_DEF_ID_RE.test(id)||mapping.has(id))continue;
+    mapping.set(id,'d'+mapping.size);
+  }
+  if(!mapping.size)return text;
+  // Avoid colliding with any existing id like id="d0"
+  const used=new Set();
+  ID_ATTR_RE.lastIndex=0;
+  while((match=ID_ATTR_RE.exec(text))!==null)used.add(match[1]??match[2]);
+  let seq=0;
+  for(const [oldId] of mapping) {
+    while(used.has('d'+seq))seq++;
+    const next='d'+seq++;
+    mapping.set(oldId,next);
+    used.add(next);
+  }
+  const escaped=[...mapping.keys()].sort((a,b)=>b.length-a.length).map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|');
+  const refRe=new RegExp(`(\\bid=(?:"|')|url\\(\\s*(?:"|')?#|\\b(?:xlink:)?href=(?:"|')#)(${escaped})(?=["')\\s])`,'g');
+  return text.replace(refRe,(_,prefix,id)=>prefix+mapping.get(id));
+}
+
 export function optimizeSvg(text) {
   if(typeof text!=='string'||!text.includes('<svg'))return text;
+  text=normalizeSvgIds(text);
   if(/objectBoundingBox/i.test(text)||/<svg\b[\s\S]*<svg\b/i.test(text))return text;
   if(rootViewBoxScale(text)<4)return text;
   return text.replace(TAG_RE,(whole,tag,attrs,slash)=>{

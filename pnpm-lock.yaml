@@ -11,6 +11,9 @@ importers:
       '@jsquash/oxipng':
         specifier: 2.3.0
         version: 2.3.0
+      '@resvg/resvg-wasm':
+        specifier: ^2.6.2
+        version: 2.6.2
       esbuild:
         specifier: 0.25.12
         version: 0.25.12
@@ -179,6 +182,10 @@ packages:
   '@jsquash/oxipng@2.3.0':
     resolution: {integrity: sha512-aQ8wiEp6ztlTMXc+RMt/CG8crU3mEHDU+h+JYkIi6ctMhlh8+Ltj5XwQFfBuyzKYrp8NxaFW80Dp824bqjr+zA==}
 
+  '@resvg/resvg-wasm@2.6.2':
+    resolution: {integrity: sha512-FqALmHI8D4o6lk/LRWDnhw95z5eO+eAa6ORjVg09YRR7BkcM6oPHU9uyC0gtQG5vpFLvgpeU4+zEAz2H8APHNw==}
+    engines: {node: '>= 10'}
+
   esbuild@0.25.12:
     resolution: {integrity: sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg==}
     engines: {node: '>=18'}
@@ -273,6 +280,8 @@ snapshots:
   '@jsquash/oxipng@2.3.0':
     dependencies:
       wasm-feature-detect: 1.10.1
+
+  '@resvg/resvg-wasm@2.6.2': {}
 
   esbuild@0.25.12:
     optionalDependencies:

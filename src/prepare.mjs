@@ -5,6 +5,7 @@ import {join, resolve} from 'node:path';
 import {CliError} from './api.mjs';
 import {imageLinks, localizeImages} from './assets.mjs';
 import {expandTree} from './expand.mjs';
+import {packAssetSheets} from './asset-sheet.mjs';
 import {canCropCanvas, canvasLayout, isPreviewableFrame, preview, previewOverview} from './preview.mjs';
 import {writeGuide} from './guide.mjs';
 import {atomicWrite} from './storage.mjs';
@@ -314,7 +315,7 @@ export async function prepareDesign({
       const results = await Promise.allSettled(tasks);
       for (const result of results) if (result.status==='rejected') problems.push(result.reason);
     };
-    let localized, mappings, downloaded;
+    let localized, mappings, downloaded, assetSheetResult;
     const svgHints = guide ? new Map() : undefined;
     const makeAssets = async () => {
       if (!selected) return;
@@ -324,6 +325,10 @@ export async function prepareDesign({
       mappings = imageMap(scoped,frameNodes,result.assets,assets);
       await writeJson(imageMapFile,mappings);
       localized = result.ast;
+      const localFiles = [...new Set(Object.values(result.assets).map(a=>join(assets,a.file)))];
+      if (localFiles.length >= 3) {
+        try { assetSheetResult = await packAssetSheets(localFiles, output); } catch {}
+      }
       if (result.failed.length) {
         problems.push(new CliError('ASSETS_INCOMPLETE', '有 '+result.failed.length+' 张素材未下载，详情见 '+manifestPath+'。'));
       }
@@ -344,6 +349,7 @@ export async function prepareDesign({
       index, ast:localized ? design : sourceFile, sourceAst:sourceFile, overview:after.get('overview.png') ?? null,
       ...(deferredPreviews ? {previewDir, deferredPreviews: true} : {}),
       imageDir:selected ? assets : null, imageMap:localized ? imageMapFile : null, assetManifest:manifestPath,
+      ...(assetSheetResult?.sheets?.length ? {assetSheets:assetSheetResult.sheets, assetSheetIndex:assetSheetResult.indexFile} : {}),
       frames, notes:catalog.notes, connectors:ast.connectors ?? [],
       failed:problems.map(error=>({code:error.code ?? 'PREPARE_FAILED',message:error.message}))
     };

@@ -7,6 +7,7 @@ import {svgHint} from './svg-hint.mjs';
 import {optimizeSvg} from './svg-optimize.mjs';
 import {createPngOptimizer} from './png.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
+const assetKey=value=>digest(relaySource(new URL(value))??value);
 export function assetUrl(value) {
   let url;try{url=new URL(value);}catch{throw new CliError('INVALID_IMAGE_URL','AST 图片链接无效。');}
   const host=url.hostname;
@@ -222,7 +223,7 @@ async function downloadImages(urls,names,{svgHints,imageDir,output,manifestPath,
     while(cursor<urls.length) {
       if(signal?.aborted)throw new CliError('CANCELED','图片下载已取消。');
       // 转发地址每小时会变，下载记录按 Figma 原地址记，重试时能复用已下载的文件
-      const url=urls[cursor++],id=digest(relaySource(new URL(url))??url);
+      const url=urls[cursor++],id=assetKey(url);
       try {
         let file,checksum,bytes,info,hint,restored=false;
         const cached=previous[id];
@@ -279,7 +280,7 @@ async function downloadImages(urls,names,{svgHints,imageDir,output,manifestPath,
     // 内容完全相同的图片（不同节点导出了同一张图）只留一份：按链接顺序取第一个，删掉本次多写的副本
     const keep=new Map();
     for(const url of urls) {
-      const id=digest(url),entry=assets[id];if(!entry)continue;
+      const id=assetKey(url),entry=assets[id];if(!entry)continue;
       const first=keep.get(entry.sha256);
       if(!first){keep.set(entry.sha256,{file:entry.file,local:replacements.get(url)});continue;}
       if(first.file===entry.file)continue;

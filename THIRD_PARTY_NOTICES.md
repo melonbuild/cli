@@ -259,3 +259,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+---
+
+## @resvg/resvg-wasm & resvg
+
+`dist/resvg_bg.wasm` 与相关绑定来自 [@resvg/resvg-wasm](https://github.com/yisibl/resvg-js)（MIT License）与 [resvg](https://github.com/linebender/resvg)（Mozilla Public License 2.0 / Apache-2.0 / MIT），用于在零浏览器环境下渲染本地 SVG/图片素材总览拼图。

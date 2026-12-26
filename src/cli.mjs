@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import {parseArgs} from 'node:util';
-import {readFile,realpath} from 'node:fs/promises';
+import {readFile,readdir,realpath} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -11,6 +11,7 @@ import {configDirectory,loadCredential,saveCredential,clearCredential,atomicWrit
 import {localizeImages,imageLinks,localizeHtmlImages,htmlImageLinks} from './assets.mjs';
 import {preview} from './preview.mjs';
 import {packPreviewSheets} from './png-sheet.mjs';
+import {packAssetSheets} from './asset-sheet.mjs';
 import {prepareDesign,parseFrameIds} from './prepare.mjs';
 const version=typeof MELONBUILD_VERSION==='undefined'?'0.1.0-dev':MELONBUILD_VERSION;
 const controller=new AbortController();
@@ -29,6 +30,7 @@ const help=`MelonBuild CLI ${version}
   melonbuild download-images <ast.remote.json> --image-dir ./images --output ast.json
   melonbuild prepare <Figma链接> [--frames 1:608,1:3380 | --all] [--image-dir ./public/images]
   melonbuild preview <ast.json> [节点ID…] [--dir ./preview] [--scale 1]
+  melonbuild asset-sheet <素材目录> [--dir <输出目录>]
 
 选项：
   -o, --output <file>          保存结果；省略时正文写 stdout
@@ -104,7 +106,7 @@ async function main() {
   machine=!!flags.json;
   if(flags.version){console.log(version);return;}
   const command=positionals.shift();if(flags.help||!command){console.log(help);return;}
-  if(!['login','logout','whoami','node-ast','node-summary','node-html','download-images','preview','prepare'].includes(command))throw new CliError('UNKNOWN_COMMAND','未知命令：'+command+'。使用 --help 查看帮助。');
+  if(!['login','logout','whoami','node-ast','node-summary','node-html','download-images','preview','prepare','asset-sheet'].includes(command))throw new CliError('UNKNOWN_COMMAND','未知命令：'+command+'。使用 --help 查看帮助。');
   if(flags.all&&!['logout','prepare'].includes(command))throw new CliError('INVALID_OPTIONS','--all 仅用于 logout 或 prepare。');
   if(flags.guide&&command!=='prepare')throw new CliError('INVALID_OPTIONS','--guide 仅用于 prepare。');
   if(flags.frames!==undefined&&command!=='prepare')throw new CliError('INVALID_OPTIONS','--frames 仅用于 prepare。');
@@ -124,6 +126,21 @@ async function main() {
   if(flags['image-source']==='remote'&&imageDir)throw new CliError('INVALID_OPTIONS','已指定下载目录，请移除 --image-source remote。');
   if(['node-ast','node-summary','node-html','download-images'].includes(command)&&output)await preflight(output,flags.overwrite);
   const directory=flags.dev?join(configDirectory(),'dev'):configDirectory();
+  if(command==='asset-sheet') {
+    if(positionals.length!==1)throw new CliError('INVALID_OPTIONS','用法：asset-sheet <素材目录> [--dir <输出目录>]。');
+    const srcDir=resolve(positionals[0]);
+    const outDir=flags.dir?resolve(flags.dir):srcDir;
+    const entries=await readdir(srcDir,{withFileTypes:true});
+    const files=entries.filter(e=>e.isFile()&&!/^assets-sheet(?:-\d+)?\.png$/i.test(e.name)).map(e=>join(srcDir,e.name));
+    const res=await packAssetSheets(files,outDir);
+    if(machine)console.log(JSON.stringify(res));
+    else if(!res.count)console.log('目录中没有可拼版的 SVG/图片素材：'+srcDir);
+    else {
+      for(const s of res.sheets)console.log(s);
+      console.log('索引表：'+res.indexFile+'（共 '+res.count+' 个素材）');
+    }
+    return;
+  }
   if(command==='download-images') {
     if(positionals.length!==1||!imageDir)throw new CliError('INVALID_OPTIONS','用法：download-images <ast.remote.json> --image-dir <目录> [--output <文件>]。');
     const source=resolve(positionals[0]);
@@ -192,8 +209,8 @@ async function main() {
         return conversionAst(result);
       }
     });
-    const {index,ast,overview,guide,imageDir:assets,failed}=summary;
-    console.log(JSON.stringify(guide?{index,ast,overview,guide,imageDir:assets,failed}:summary));
+    const {index,ast,overview,guide,imageDir:assets,assetSheets,assetSheetIndex,failed}=summary;
+    console.log(JSON.stringify(guide?{index,ast,overview,guide,imageDir:assets,...(assetSheets?{assetSheets,assetSheetIndex}:{}),failed}:summary));
     if(summary.failed.length) {
       for(const failure of summary.failed)console.error('['+failure.code+'] '+failure.message);
       process.exitCode=summary.failed.some(failure=>failure.code==='CLI_LOGIN_REQUIRED')?2:4;
